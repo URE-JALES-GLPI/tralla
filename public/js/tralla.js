@@ -2231,7 +2231,7 @@
             + '<div class="tralla-sla-rows">' + rows + '</div></div>';
     }
 
-    function transferDialog(card) {
+    function transferDialog(card, direct) {
         var targets = Array.isArray(card.transfer_targets) ? card.transfer_targets : [];
         return new Promise(function (resolve) {
             var uid = 'tralla-transfer-' + Date.now();
@@ -2245,7 +2245,8 @@
                 + '<span class="tralla-dialog-icon" aria-hidden="true"><i class="ti ti-arrows-exchange"></i></span>'
                 + '<div class="tralla-dialog-copy">'
                 + '<h2 class="tralla-dialog-title" id="' + uid + '-title">Transferir card</h2>'
-                + '<p class="tralla-dialog-message">Escolha para onde o card vai. A transferência passa por aprovação.</p>'
+                + '<p class="tralla-dialog-message">Escolha para onde o card vai. '
+                + (direct ? 'Como aprovador, a transferência vale na hora.' : 'A transferência passa por aprovação.') + '</p>'
                 + '</div></div>'
                 + '<div class="tralla-confirm-card"><span>Card</span><strong><span class="tralla-confirm-code">'
                 + esc(displayCardCode(card.code, card.id)) + '</span> ' + esc(card.name) + '</strong></div>'
@@ -2726,6 +2727,10 @@
         if (permissions.request_resume) {
             buttons += '<button type="button" class="tralla-btn tralla-btn-primary" data-card-action="resume">'
                 + '<i class="ti ti-player-play"></i> Despausar</button>';
+        }
+        if (permissions.transfer_direct) {
+            buttons += '<button type="button" class="tralla-btn tralla-btn-ghost" data-card-action="transfer_direct">'
+                + '<i class="ti ti-arrows-exchange"></i> Transferir</button>';
         }
         if (permissions.transfer) {
             buttons += '<button type="button" class="tralla-btn tralla-btn-ghost" data-card-action="transfer">'
@@ -4462,6 +4467,32 @@
         }
 
         try {
+            if (action === 'transfer_direct') {
+                var directChoice = await transferDialog(activeCard, true);
+                if (!directChoice) {
+                    return;
+                }
+                var directToPending = directChoice.target === 'pending';
+                var directUser = (activeCard.transfer_targets || []).filter(function (item) {
+                    return Number(item.id) === directChoice.users_id;
+                })[0];
+                if (!await checkboxConfirmation({
+                    title: 'Transferir card',
+                    message: directToPending
+                        ? 'Devolver o card para Pendente, sem técnico?'
+                        : 'Passar o card para ' + (directUser ? directUser.name : 'o técnico escolhido') + '?',
+                    card: activeCard,
+                    confirmLabel: 'Transferir'
+                })) {
+                    return;
+                }
+                setBusy(button, true);
+                applyState(await api('transfer_direct', { id: cardId, target: directChoice.target, users_id: directChoice.users_id }));
+                toast(directToPending ? 'Card devolvido para Pendente.' : 'Card transferido.', 'success');
+                await openCard(cardId);
+                return;
+            }
+
             if (action === 'transfer' || action === 'takeover') {
                 var choice = action === 'takeover' ? { target: 'takeover', users_id: 0 } : await transferDialog(activeCard);
                 if (!choice) {

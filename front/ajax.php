@@ -570,6 +570,19 @@ try {
                 'card'  => $detail,
             ]]);
 
+        case 'transfer_direct':
+            tralla_ajax_require(UPDATE);
+            $detail = PluginTrallaCard::transferDirect(
+                tralla_post_int('id'),
+                tralla_post_string('target'),
+                tralla_post_int('users_id'),
+                $userId
+            );
+            tralla_json(['ok' => true, 'data' => [
+                'state' => tralla_ajax_state((int) $detail['plugin_tralla_boards_id']),
+                'card'  => $detail,
+            ]]);
+
         case 'request_transfer':
             tralla_ajax_require(UPDATE);
             $result = PluginTrallaCard::requestTransfer(

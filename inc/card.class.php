@@ -603,7 +603,7 @@ class PluginTrallaCard extends CommonDBTM
                 $card['permissions']['split'] = false;
             }
         }
-        if (!empty($card['permissions']['transfer'])) {
+        if (!empty($card['permissions']['transfer']) || !empty($card['permissions']['transfer_direct'])) {
             $card['transfer_targets'] = self::transferTargets($card);
         }
         if ((int) $card['stage'] === 2 && in_array((string) ($card['approval_kind'] ?? ''), ['transfer', 'takeover'], true)) {
@@ -836,7 +836,9 @@ class PluginTrallaCard extends CommonDBTM
             && $status === 'in_progress' && !$locked && !$paused && !$awaitingDecision
             && (int) ($card['technician_id'] ?? 0) > 0
             && empty($card['is_archived']) && empty($card['is_deleted']);
-        $canTransfer = $canMoveOwner && $isTechnician;
+        // Aprovador transfere direto, sem pedido; os demais técnicos continuam pedindo aprovação.
+        $canTransferDirect = $canMoveOwner && self::userIsApprover($userId, $boardId);
+        $canTransfer = $canMoveOwner && $isTechnician && !$canTransferDirect;
         $canRequestTakeover = $canMoveOwner && !$isTechnician;
 
         $canRequestCallRelease = $isMember
@@ -905,6 +907,7 @@ class PluginTrallaCard extends CommonDBTM
             'request_pause'    => $canRequestPause,
             'request_resume'   => $canRequestResume,
             'transfer'         => $canTransfer,
+            'transfer_direct'  => $canTransferDirect,
             'request_takeover' => $canRequestTakeover,
             'edit_pause_codes' => $isMember && self::canEditCodes($card, $boardType, $userId),
             'change_priority'  => $boardType === 'maintenance' && $stage === 1
@@ -957,7 +960,7 @@ class PluginTrallaCard extends CommonDBTM
         if ($isDraft) {
             // Rascunho: ninguém pega, atribui, separa, pausa ou pede liberação até publicar.
             foreach (['take', 'assign_technician', 'split', 'request_pause', 'request_call_release',
-                'transfer', 'request_takeover', 'edit_request'] as $name) {
+                'transfer', 'transfer_direct', 'request_takeover', 'edit_request'] as $name) {
                 $permissions[$name] = false;
             }
         }
@@ -3676,6 +3679,74 @@ class PluginTrallaCard extends CommonDBTM
             'card'     => self::getCardDetail($id, $userId),
             'approval' => self::getCardDetail($approvalId, $userId),
         ];
+    }
+
+    /** Aprovador passa o card em andamento a outro técnico ou o devolve a Pendente, na hora e sem pedido. */
+    public static function transferDirect(int $id, string $target, int $targetUserId = 0, int $userId = 0): array
+    {
+        global $DB;
+
+        if ($userId <= 0) {
+            $userId = (int) Session::getLoginUserID();
+        }
+        if (!in_array($target, ['pending', 'technician'], true)) {
+            throw new RuntimeException('Escolha para onde transferir o card.');
+        }
+        $card = self::getCard($id);
+        if ($card === null) {
+            throw new RuntimeException('Card não encontrado.');
+        }
+        self::assertBoardAccess($card);
+        $boardId = (int) $card['plugin_tralla_boards_id'];
+        $boardType = self::getBoardType($boardId);
+
+        $DB->beginTransaction();
+        try {
+            self::lockCardRow(self::codeRoot($card));
+            self::lockCardRow($id);
+            $fresh = self::getCard($id);
+            if ($fresh === null) {
+                throw new RuntimeException('Card não encontrado.');
+            }
+            $permissions = self::permissionsFor($fresh, $boardType, $userId, false);
+            if (empty($permissions['transfer_direct'])) {
+                throw new RuntimeException('Somente um aprovador pode transferir direto um card em andamento.');
+            }
+
+            $now = tralla_now();
+            $from = tralla_user_name((int) $fresh['technician_id']);
+            if ($target === 'pending') {
+                $pendingList = PluginTrallaBoard::findListByCategory($boardId, 'maintenance_pending');
+                if ($pendingList === null) {
+                    throw new RuntimeException('O quadro não possui a lista "Manutenção Pendente".');
+                }
+                $fields = [
+                    'status'                 => 'pending',
+                    'technician_id'          => 0,
+                    'plugin_tralla_lists_id' => (int) $pendingList['id'],
+                    'rank'                   => self::nextRankForList((int) $pendingList['id']),
+                    'pending_reminded_at'    => $now,
+                ];
+                $message = 'Card devolvido a Pendente, sem técnico (estava com ' . $from . '), direto por um aprovador.';
+            } else {
+                if (!in_array($targetUserId, array_column(self::transferTargets($fresh), 'id'), true)) {
+                    throw new RuntimeException('Escolha um técnico do quadro.');
+                }
+                $fields = ['technician_id' => $targetUserId, 'sla_alerts_sent' => ''];
+                $message = 'Card transferido de ' . $from . ' para ' . tralla_user_name($targetUserId)
+                    . ', direto por um aprovador.';
+            }
+            if (!$DB->update('glpi_plugin_tralla_cards', $fields + ['date_mod' => $now], ['id' => $id])) {
+                throw new RuntimeException('Não foi possível transferir o card.');
+            }
+            PluginTrallaHistory::log($id, $userId, 'transfer_approved', $message);
+            $DB->commit();
+        } catch (Throwable $e) {
+            $DB->rollBack();
+            throw $e;
+        }
+
+        return self::getCardDetail($id, $userId);
     }
 
     /** Aprovar exige o Código CRM, gravado nos códigos do card. */
