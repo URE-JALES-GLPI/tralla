@@ -2904,6 +2904,15 @@
         return options;
     }
 
+    // A opção vazia só aparece enquanto não há avaliação: depois dá para trocar, não apagar.
+    function technicalRatingOptions(selected) {
+        var choices = labels.technical_ratings || {};
+        return (choices[selected] ? '' : '<option value="" selected>Selecione...</option>')
+            + Object.keys(choices).map(function (value) {
+                return '<option value="' + attr(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(choices[value]) + '</option>';
+            }).join('');
+    }
+
     function machineProgress(machines) {
         var total = machines.length;
         var filled = machines.filter(function (machine) {
@@ -3119,9 +3128,11 @@
             + '</div>'
             + backupSteps
             + assetBox(machine, canEdit)
-            + '<div class="tralla-machine-grid is-single">'
+            + '<div class="tralla-machine-grid is-halves">'
             + '<div class="tralla-field"><label>Status</label>'
             + '<select data-machine-field="status"' + disabled + '>' + machineStatusOptions(machine.status || '') + '</select></div>'
+            + '<div class="tralla-field"><label>Avaliação Técnica</label>'
+            + '<select data-machine-field="technical_rating"' + disabled + '>' + technicalRatingOptions(machine.technical_rating || '') + '</select></div>'
             + '</div>'
             + '<div class="tralla-field" style="margin-top:9px"><label>Relatório técnico</label>'
             + '<textarea class="tralla-machine-report" data-machine-field="report" maxlength="200000"'
@@ -3160,6 +3171,8 @@
                 + '<div class="tralla-field"><label class="tralla-check"><input type="checkbox" data-bulk-use="status"> Alterar status</label>'
                 + '<select data-bulk-value="status" disabled><option value="__select">Selecione...</option>'
                 + machineStatusOptions('') + '</select></div>'
+                + '<div class="tralla-field"><label class="tralla-check"><input type="checkbox" data-bulk-use="technical_rating"> Alterar Avaliação Técnica</label>'
+                + '<select data-bulk-value="technical_rating" disabled>' + technicalRatingOptions('') + '</select></div>'
                 + '<div class="tralla-field tralla-bulk-report"><label class="tralla-check"><input type="checkbox" data-bulk-use="report"> Alterar relatório técnico</label>'
                 + '<textarea data-bulk-value="report" maxlength="200000" rows="3" disabled placeholder="Novo relatório para as máquinas selecionadas"></textarea></div>'
                 + '<div class="tralla-field"><label class="tralla-check"><input type="checkbox" data-bulk-use="service_done"> Alterar Serviço realizado</label>'
@@ -5084,6 +5097,8 @@
             + modelOptions(machine.plugin_tralla_machine_models_id || '').replace(/<option value="__new">[^<]*<\/option>/, '') + '</select></div>'
             + '<div class="tralla-field"><label>Status</label>'
             + '<select data-edit-field="status">' + machineStatusOptions(machine.status || '') + '</select></div>'
+            + '<div class="tralla-field"><label>Avaliação Técnica</label>'
+            + '<select data-edit-field="technical_rating">' + technicalRatingOptions(machine.technical_rating || '') + '</select></div>'
             + '</div>'
             + (assetBlock ? '<div class="tralla-edit-asset" data-edit-asset>' + assetBlock + '</div>' : '')
             + '<div class="tralla-field" style="margin-top:9px"><label>Relatório técnico</label>'
@@ -5200,6 +5215,8 @@
                 service_done: service && service.checked ? 1 : 0,
                 needs_inventory: inventory && inventory.checked ? 1 : 0
             };
+            var ratingField = row.querySelector('[data-edit-field="technical_rating"]');
+            if (ratingField && ratingField.value) { entry.technical_rating = ratingField.value; }
             if (backupField) { entry.needs_backup = backupField.checked ? 1 : 0; }
             if (modelField && Number(modelField.value) > 0) { entry.model_id = Number(modelField.value); }
             if (row.dataset.assetChanged === '1') {
@@ -5657,6 +5674,10 @@
         });
         if (!Object.keys(changes).length) {
             toast('Marque ao menos um campo para alterar.', 'error');
+            return;
+        }
+        if (changes.technical_rating === '') {
+            toast('Selecione a avaliação técnica.', 'error');
             return;
         }
         if (changes.status === '__select') {
@@ -7401,7 +7422,7 @@
         var field = event.target.closest('[data-machine-field]');
         if (field) {
             var name = field.dataset.machineField;
-            if (name === 'status' || field.type === 'checkbox') {
+            if (name === 'status' || name === 'technical_rating' || field.type === 'checkbox') {
                 var machine = field.closest('[data-machine-id]');
                 if (machine) {
                     saveMachine(machine);

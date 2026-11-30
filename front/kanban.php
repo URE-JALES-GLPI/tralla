@@ -95,6 +95,7 @@ $bootstrap = [
         'statuses'         => tralla_status_labels(),
         'machine_statuses' => tralla_machine_status_labels(),
         'machine_choices'  => tralla_machine_status_choices(),
+        'technical_ratings' => tralla_technical_rating_choices(),
         'sources'          => tralla_source_labels(),
         'source_choices'   => tralla_source_choices(),
     ],

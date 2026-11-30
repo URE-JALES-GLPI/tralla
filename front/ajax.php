@@ -643,7 +643,7 @@ try {
             tralla_ajax_require(UPDATE);
             $machineId = tralla_post_int('machine_id');
             $data = [];
-            foreach (['report', 'status', 'service_done', 'needs_inventory', 'label', 'serial'] as $field) {
+            foreach (['report', 'status', 'service_done', 'needs_inventory', 'label', 'serial', 'technical_rating'] as $field) {
                 if (array_key_exists($field, $_POST)) {
                     $data[$field] = $_POST[$field];
                 }
@@ -690,7 +690,7 @@ try {
                 throw new RuntimeException('Seleção de máquinas inválida.');
             }
             $changes = [];
-            foreach (['status', 'report', 'service_done', 'needs_inventory'] as $field) {
+            foreach (['status', 'report', 'service_done', 'needs_inventory', 'technical_rating'] as $field) {
                 if (array_key_exists($field, $_POST)) {
                     $changes[$field] = $_POST[$field];
                 }

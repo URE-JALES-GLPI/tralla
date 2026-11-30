@@ -4814,6 +4814,16 @@ body[data-theme="dark"] .tralla-dialog-danger .tralla-finalize-requirements {
     grid-template-columns: 1fr;
 }
 
+.tralla-machine-grid.is-halves {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+@media (max-width: 560px) {
+    .tralla-machine-grid.is-halves {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 .tralla-card.is-departing {
     opacity: 0.72;
     pointer-events: none;

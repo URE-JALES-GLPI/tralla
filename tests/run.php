@@ -181,5 +181,11 @@ check('running card still blocks', tralla_family_paused_to_detach([$ready, $paus
 check('only paused cards stay together', tralla_family_paused_to_detach([$paused, ['id' => 4] + $paused]) === null);
 check('deletion pending still blocks', tralla_family_paused_to_detach([$ready, ['status' => 'deletion_pending'] + $paused]) === null);
 
+check('rating exact', tralla_normalize_technical_rating('Dano fisico') === 'Dano fisico');
+check('rating with accent and case', tralla_normalize_technical_rating(' DANO  FÍSICO ') === 'Dano fisico');
+check('rating label', tralla_normalize_technical_rating('Sem avaliação') === 'Sem avaliacao');
+check('rating unknown or empty', tralla_normalize_technical_rating('Ótimo') === '' && tralla_normalize_technical_rating('') === ''
+    && tralla_normalize_technical_rating(['Bom']) === '');
+
 if ($failures > 0) { fwrite(STDERR, "{$failures} failure(s)\n"); exit(1); }
 echo "OK\n";

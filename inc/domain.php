@@ -22,6 +22,37 @@ if (!function_exists('tralla_finalization_partition')) {
     }
 }
 
+if (!function_exists('tralla_technical_rating_choices')) {
+    /** Avaliação técnica: valor gravado no ativo (os mesmos do Cadastro de Inventário) => rótulo. */
+    function tralla_technical_rating_choices(): array
+    {
+        return [
+            'Bom'              => 'Bom',
+            'Desgaste natural' => 'Desgaste natural',
+            'Mau uso'          => 'Mau uso',
+            'Dano fisico'      => 'Dano físico',
+            'Obsoleto'         => 'Obsoleto',
+            'Sem avaliacao'    => 'Sem avaliação',
+        ];
+    }
+
+    /** Valor oficial correspondente, ignorando acento e maiúsculas ('' se não for uma das opções). */
+    function tralla_normalize_technical_rating($value): string
+    {
+        $plain = static fn (string $text): string => strtr(
+            mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $text))),
+            ['í' => 'i', 'ç' => 'c', 'ã' => 'a']
+        );
+        foreach (tralla_technical_rating_choices() as $choice => $label) {
+            if (is_scalar($value) && $plain((string) $value) === $plain($choice)) {
+                return $choice;
+            }
+        }
+
+        return '';
+    }
+}
+
 if (!function_exists('tralla_family_paused_to_detach')) {
     /**
      * Cards pausados que devem sair da família para liberar os já finalizados.

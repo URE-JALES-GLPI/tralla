@@ -589,6 +589,16 @@ function plugin_tralla_install(): bool
         $DB->doQuery("ALTER TABLE `glpi_plugin_tralla_machines` ADD COLUMN `asset_itemtype` VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'tipo do ativo vinculado (inventory_items_id = id)'");
     }
 
+    // 1.11.0: avaliação técnica da máquina, espelhada no campo personalizado do ativo vinculado.
+    $newRating = !$DB->fieldExists('glpi_plugin_tralla_machines', 'technical_rating');
+    if ($newRating) {
+        $DB->doQuery("ALTER TABLE `glpi_plugin_tralla_machines` ADD COLUMN `technical_rating` VARCHAR(30) NOT NULL DEFAULT '' AFTER `status`") or die($DB->error());
+    }
+    require_once __DIR__ . '/inc/helpers.php';
+    require_once __DIR__ . '/inc/asset.class.php';
+    // A coluna só entra na visão padrão uma vez: quem a remover depois não a vê voltar.
+    PluginTrallaAsset::installRatingField($newRating);
+
     // 1.9.0: quadro Preventiva por mês (cada quadro só recebe as respostas do mês dele).
     if (!$DB->fieldExists('glpi_plugin_tralla_boards', 'period')) {
         $DB->doQuery("ALTER TABLE `glpi_plugin_tralla_boards` ADD COLUMN `period` VARCHAR(7) DEFAULT NULL COMMENT 'Preventiva: mês das respostas (AAAA-MM)'");

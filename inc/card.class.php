@@ -2707,14 +2707,18 @@ class PluginTrallaCard extends CommonDBTM
         $oldInventory = (int) $machine['needs_inventory'];
 
         PluginTrallaMachine::updateMachine($machineId, $data);
+        $ratingChanged = array_key_exists('technical_rating', $data)
+            && PluginTrallaMachine::setTechnicalRating($machineId, $data['technical_rating']);
         $DB->update('glpi_plugin_tralla_cards', ['date_mod' => tralla_now()], ['id' => (int) $card['id']]);
 
-        if (array_key_exists('status', $data)
+        if ($ratingChanged
+            || array_key_exists('status', $data)
             || array_key_exists('service_done', $data)
             || array_key_exists('needs_inventory', $data)) {
             $new = PluginTrallaMachine::getMachine($machineId);
             if ($new !== null && (
-                $oldStatus !== (string) $new['status']
+                $ratingChanged
+                || $oldStatus !== (string) $new['status']
                 || $oldService !== (int) $new['service_done']
                 || $oldInventory !== (int) $new['needs_inventory']
             )) {
@@ -2723,7 +2727,8 @@ class PluginTrallaCard extends CommonDBTM
                     $model = PluginTrallaMachineModel::getModel((int) $new['plugin_tralla_machine_models_id'], true);
                     $machineLabel = (string) ($model['name'] ?? ('#' . $machineId));
                 }
-                PluginTrallaHistory::log((int) $card['id'], $userId ?: (int) Session::getLoginUserID(), 'machine_updated', 'Máquina "' . $machineLabel . '" atualizada.');
+                PluginTrallaHistory::log((int) $card['id'], $userId ?: (int) Session::getLoginUserID(), 'machine_updated', 'Máquina "' . $machineLabel . '" atualizada.'
+                    . ($ratingChanged ? ' Avaliação técnica: ' . (tralla_technical_rating_choices()[$new['technical_rating']] ?? '') . '.' : ''));
             }
         }
 
@@ -2753,7 +2758,7 @@ class PluginTrallaCard extends CommonDBTM
         if ($ids === []) {
             throw new RuntimeException('Selecione ao menos uma máquina.');
         }
-        $allowed = ['status', 'report', 'service_done', 'needs_inventory'];
+        $allowed = ['status', 'report', 'service_done', 'needs_inventory', 'technical_rating'];
         if ($changes === [] || array_diff(array_keys($changes), $allowed) !== []) {
             throw new RuntimeException('Selecione os campos que deseja alterar.');
         }
@@ -2771,6 +2776,14 @@ class PluginTrallaCard extends CommonDBTM
             if (array_key_exists($field, $changes) && !in_array((string) $changes[$field], ['0', '1'], true)) {
                 throw new RuntimeException('Valor inválido para ' . $field . '.');
             }
+        }
+        $rating = null;
+        if (array_key_exists('technical_rating', $changes)) {
+            $rating = tralla_normalize_technical_rating($changes['technical_rating']);
+            if ($rating === '') {
+                throw new RuntimeException('Avaliação técnica inválida.');
+            }
+            unset($changes['technical_rating']);
         }
         if (array_key_exists('report', $changes)) {
             $changes['report'] = tralla_normalize_report($changes['report']);
@@ -2798,8 +2811,11 @@ class PluginTrallaCard extends CommonDBTM
                 }
             }
             foreach ($ids as $id) {
-                if (!PluginTrallaMachine::updateMachine($id, $changes)) {
+                if ($changes !== [] && !PluginTrallaMachine::updateMachine($id, $changes)) {
                     throw new RuntimeException('Não foi possível atualizar todas as máquinas.');
+                }
+                if ($rating !== null) {
+                    PluginTrallaMachine::setTechnicalRating($id, $rating);
                 }
             }
             $DB->update('glpi_plugin_tralla_cards', ['date_mod' => tralla_now()], ['id' => $cardId]);
@@ -5574,6 +5590,14 @@ class PluginTrallaCard extends CommonDBTM
                 }
             }
 
+            // Avaliação técnica: só entra no pedido quando o usuário trocou.
+            $ratingChange = [];
+            $rating = tralla_normalize_technical_rating($entry['technical_rating'] ?? '');
+            if ($rating !== '' && $rating !== (string) $current['technical_rating']) {
+                $ratingChange = ['technical_rating' => $rating];
+                $hasChange = true;
+            }
+
             if ($status !== (string) $current['status']
                 || $report !== trim((string) $current['report'])
                 || $serviceDone !== (int) $current['service_done']
@@ -5590,7 +5614,7 @@ class PluginTrallaCard extends CommonDBTM
                 'needs_inventory' => $needsInventory,
                 'needs_backup'    => $needsBackup,
                 'model_id'        => $modelId,
-            ] + $assetChange;
+            ] + $assetChange + $ratingChange;
         }
 
         if (count($seen) !== count($currentById)) {
@@ -5701,6 +5725,10 @@ class PluginTrallaCard extends CommonDBTM
             if (array_key_exists('asset_id', $entry)) {
                 $assetId = max(0, (int) $entry['asset_id']);
                 PluginTrallaAsset::link($machineId, $assetId > 0 ? (string) ($entry['asset_itemtype'] ?? '') : '', $assetId, $userId);
+            }
+            // Depois do vínculo: vale para o ativo que ficou na máquina.
+            if (array_key_exists('technical_rating', $entry)) {
+                PluginTrallaMachine::setTechnicalRating($machineId, $entry['technical_rating']);
             }
         }
 
@@ -5889,6 +5917,17 @@ class PluginTrallaCard extends CommonDBTM
                     'label'      => $label . ': status',
                     'before'     => $statusLabels[(string) $current['status']] ?? (string) $current['status'],
                     'after'      => $statusLabels[$status] ?? $status,
+                    'machine_id' => $machineId,
+                ];
+            }
+
+            if (array_key_exists('technical_rating', $entry)) {
+                $ratingLabels = tralla_technical_rating_choices();
+                $changes[] = [
+                    'type'       => 'machine_rating',
+                    'label'      => $label . ': avaliação técnica',
+                    'before'     => $ratingLabels[(string) $current['technical_rating']] ?? '—',
+                    'after'      => $ratingLabels[(string) $entry['technical_rating']] ?? '—',
                     'machine_id' => $machineId,
                 ];
             }

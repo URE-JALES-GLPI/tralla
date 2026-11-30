@@ -374,7 +374,8 @@ class PluginTrallaAsset
         }
         $row = $DB->request([
             'SELECT'    => ['glpi_assets_assets.id', 'glpi_assets_assets.name', 'glpi_assets_assets.serial',
-                'glpi_assets_assets.otherserial', 'glpi_entities.completename AS entity_name',
+                'glpi_assets_assets.otherserial', 'glpi_assets_assets.custom_fields',
+                'glpi_assets_assets.assets_assetdefinitions_id', 'glpi_entities.completename AS entity_name',
                 'glpi_assets_assetmodels.name AS model_name'],
             'FROM'      => 'glpi_assets_assets',
             'LEFT JOIN' => [
@@ -398,6 +399,7 @@ class PluginTrallaAsset
             'model'       => (string) ($row['model_name'] ?? ''),
             'entity'      => (string) ($row['entity_name'] ?? ''),
             'url'         => (string) $CFG_GLPI['root_doc'] . '/front/asset/asset.form.php?class=' . rawurlencode($system) . '&id=' . $itemsId,
+            'technical_rating' => self::readRating($row),
         ];
     }
 
@@ -489,6 +491,15 @@ class PluginTrallaAsset
             'inventory_items_id' => max(0, $itemsId),
             'date_mod'           => tralla_now(),
         ], ['id' => $machineId]);
+        $changed = $oldId !== $itemsId || $oldType !== $itemtype;
+        if ($changed && PluginTrallaMachine::hasTechnicalRating()) {
+            if ($oldId > 0 && $oldType !== '') {
+                // A avaliação era do ativo anterior: não vai para o próximo.
+                $DB->update('glpi_plugin_tralla_machines', ['technical_rating' => ''], ['id' => $machineId]);
+            } elseif ($itemsId > 0 && (string) ($machine['technical_rating'] ?? '') !== '') {
+                self::writeRating($itemtype, $itemsId, (string) $machine['technical_rating']);
+            }
+        }
 
         $cardLabel = self::cardLabel($cardId);
         if ($oldId > 0 && $oldType !== '' && ($oldId !== $itemsId || $oldType !== $itemtype)) {
@@ -513,6 +524,184 @@ class PluginTrallaAsset
         PluginTrallaHistory::log($cardId, $userId, 'asset_linked',
             'Máquina vinculada ao ativo "' . ($asset['name'] ?? ('#' . $itemsId)) . '"'
             . (($asset['otherserial'] ?? '') !== '' ? ' (patrimônio ' . $asset['otherserial'] . ')' : '') . '.');
+    }
+
+    /** Campo personalizado "Avaliação Técnica" dos ativos (mesmo nome usado pelo Cadastro de Inventário). */
+    private const RATING_FIELD = 'avaliacao_tecnica';
+
+    /** Pelo nome interno ou pelo rótulo (a comparação do banco ignora acento e maiúsculas). */
+    private static function ratingCriteria(int $definitionId): array
+    {
+        return ['assets_assetdefinitions_id' => $definitionId,
+            'OR' => ['system_name' => self::RATING_FIELD, 'label' => 'Avaliação Técnica']];
+    }
+
+    /** Definição do campo no tipo de ativo: id, type e itemtype (null se o tipo não tem o campo). */
+    private static function ratingField(int $definitionId): ?array
+    {
+        global $DB;
+        static $cache = [];
+        if (!array_key_exists($definitionId, $cache)) {
+            $row = $DB->tableExists('glpi_assets_customfielddefinitions') ? $DB->request([
+                'SELECT' => ['id', 'type', 'itemtype', 'system_name'],
+                'FROM'   => 'glpi_assets_customfielddefinitions',
+                'WHERE'  => self::ratingCriteria($definitionId),
+                'LIMIT'  => 1,
+            ])->current() : null;
+            $cache[$definitionId] = is_array($row) ? $row : null;
+        }
+        return $cache[$definitionId];
+    }
+
+    /** Opções do campo quando ele foi criado como lista suspensa no GLPI: id => valor oficial. */
+    private static function ratingDropdown(array $field): array
+    {
+        global $DB;
+        $itemtype = (string) ($field['itemtype'] ?? '');
+        if ($itemtype === '' || !class_exists($itemtype)) {
+            return [];
+        }
+        $out = [];
+        $criteria = ['SELECT' => ['id', 'name'], 'FROM' => getTableForItemType($itemtype)];
+        foreach ($DB->request($criteria) as $row) {
+            $out[(int) $row['id']] = tralla_normalize_technical_rating($row['name']);
+        }
+        return $out;
+    }
+
+    private static function ratingIsDropdown(array $field): bool
+    {
+        return str_ends_with((string) $field['type'], '\\DropdownType');
+    }
+
+    /** Avaliação técnica gravada no ativo (linha com custom_fields e assets_assetdefinitions_id). */
+    private static function readRating(array $row): string
+    {
+        $field = self::ratingField((int) ($row['assets_assetdefinitions_id'] ?? 0));
+        $custom = json_decode((string) ($row['custom_fields'] ?? ''), true);
+        if ($field === null || !is_array($custom)) {
+            return '';
+        }
+        $value = $custom[(int) $field['id']] ?? '';
+        if (self::ratingIsDropdown($field)) {
+            return self::ratingDropdown($field)[(int) (is_array($value) ? ($value[0] ?? 0) : $value)] ?? '';
+        }
+        return tralla_normalize_technical_rating($value);
+    }
+
+    private static function assetRow(int $itemsId): ?array
+    {
+        global $DB;
+        $row = $DB->request([
+            'SELECT' => ['id', 'custom_fields', 'assets_assetdefinitions_id'],
+            'FROM'   => 'glpi_assets_assets',
+            'WHERE'  => ['id' => $itemsId],
+            'LIMIT'  => 1,
+        ])->current();
+        return is_array($row) ? $row : null;
+    }
+
+    /** Grava a avaliação técnica no ativo vinculado. Os Computadores nativos do GLPI não têm campos personalizados. */
+    public static function writeRating(string $itemtype, int $itemsId, string $rating): void
+    {
+        global $DB;
+        $rating = tralla_normalize_technical_rating($rating);
+        if ($rating === '' || $itemsId <= 0 || $itemtype === '' || $itemtype === 'Computer' || !self::isAvailable()) {
+            return;
+        }
+        try {
+            $row = self::assetRow($itemsId);
+            $field = $row !== null ? self::ratingField((int) $row['assets_assetdefinitions_id']) : null;
+            if ($field === null || self::readRating($row) === $rating) {
+                return;
+            }
+            $value = $rating;
+            if (self::ratingIsDropdown($field)) {
+                $value = array_search($rating, self::ratingDropdown($field), true);
+                if ($value === false) {
+                    error_log('[Tralla] avaliação técnica: a lista do GLPI não tem a opção "' . $rating . '".');
+                    return;
+                }
+            }
+            $item = getItemForItemtype($itemtype);
+            if ($item instanceof CommonDBTM && $item->getFromDB($itemsId)) {
+                $item->update(['id' => $itemsId, 'custom_' . $field['system_name'] => $value, '_no_message' => true]);
+            }
+            $row = self::assetRow($itemsId) ?? $row;
+            if (self::readRating($row) !== $rating) {
+                // Campo somente leitura para o perfil do técnico: grava direto, só esta chave.
+                $custom = json_decode((string) ($row['custom_fields'] ?? ''), true);
+                $custom = is_array($custom) ? $custom : [];
+                $custom[(int) $field['id']] = $value;
+                $DB->update('glpi_assets_assets', ['custom_fields' => json_encode($custom)], ['id' => $itemsId]);
+                Log::history($itemsId, $itemtype, [0, '', '[Tralla] Avaliação técnica alterada para "'
+                    . tralla_technical_rating_choices()[$rating] . '".'], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            }
+        } catch (Throwable $e) {
+            error_log('[Tralla] avaliação técnica do ativo no GLPI: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Cria o campo "Avaliação Técnica" nos tipos de ativo que ainda não o têm e, com $showColumn,
+     * inclui a coluna na visão padrão das listas. Campo já existente não é alterado.
+     */
+    public static function installRatingField(bool $showColumn): void
+    {
+        global $DB;
+        $fieldClass = '\\Glpi\\Asset\\CustomFieldDefinition';
+        if (!self::isAvailable() || !class_exists($fieldClass) || !$DB->tableExists('glpi_assets_customfielddefinitions')) {
+            return;
+        }
+        foreach (array_keys(self::types()) as $system) {
+            try {
+                $definitionId = self::definitionId((string) $system);
+                if ($definitionId <= 0) {
+                    continue;
+                }
+                $criteria = ['SELECT' => ['id'], 'FROM' => 'glpi_assets_customfielddefinitions',
+                    'WHERE' => self::ratingCriteria($definitionId), 'LIMIT' => 1];
+                $fieldId = (int) ($DB->request($criteria)->current()['id'] ?? 0);
+                if ($fieldId === 0) {
+                    $fieldId = (int) (new $fieldClass())->add([
+                        'assets_assetdefinitions_id' => $definitionId,
+                        'system_name'                => self::RATING_FIELD,
+                        'label'                      => 'Avaliação Técnica',
+                        'type'                       => 'Glpi\\Asset\\CustomFieldType\\StringType',
+                        'field_options'              => [],
+                    ]);
+                    if ($fieldId <= 0) {
+                        error_log('[Tralla] não foi possível criar o campo Avaliação Técnica em ' . $system . '.');
+                        continue;
+                    }
+                    // Se a ordem dos campos do formulário foi personalizada, o novo entra no fim.
+                    $row = $DB->request(['SELECT' => ['fields_display'], 'FROM' => 'glpi_assets_assetdefinitions',
+                        'WHERE' => ['id' => $definitionId]])->current();
+                    $display = json_decode((string) ($row['fields_display'] ?? ''), true);
+                    if (is_array($display) && $display !== []) {
+                        $display[] = ['key' => 'custom_' . self::RATING_FIELD,
+                            'order' => max(array_map('intval', array_column($display, 'order')) ?: [0]) + 1, 'field_options' => []];
+                        $DB->update('glpi_assets_assetdefinitions', ['fields_display' => json_encode($display)], ['id' => $definitionId]);
+                    }
+                }
+                if (!$showColumn) {
+                    continue;
+                }
+                $view = ['itemtype' => self::itemtypeFor((string) $system), 'users_id' => 0, 'interface' => 'central'];
+                $num = 45000 + $fieldId;
+                $ranks = [];
+                $exists = false;
+                foreach ($DB->request(['FROM' => 'glpi_displaypreferences', 'WHERE' => $view]) as $pref) {
+                    $ranks[] = (int) $pref['rank'];
+                    $exists = $exists || (int) $pref['num'] === $num;
+                }
+                if (!$exists) {
+                    $DB->insert('glpi_displaypreferences', $view + ['num' => $num, 'rank' => ($ranks === [] ? 0 : max($ranks)) + 1]);
+                }
+            } catch (Throwable $e) {
+                error_log('[Tralla] campo Avaliação Técnica em ' . $system . ': ' . $e->getMessage());
+            }
+        }
     }
 
     /** Status da máquina no Tralla => nome do status do ativo no GLPI (Pendente e Em andamento não alteram). */
@@ -588,6 +777,8 @@ class PluginTrallaAsset
                 $report = trim((string) ($machine['report'] ?? ''));
                 $text = 'Manutenção no ' . self::cardLabel($cardId) . ' — resultado: '
                     . ($statusLabels[(string) $machine['status']] ?? (string) $machine['status'])
+                    . (($machine['technical_rating'] ?? '') !== ''
+                        ? '; avaliação técnica: ' . (tralla_technical_rating_choices()[$machine['technical_rating']] ?? $machine['technical_rating']) : '')
                     . ($report !== '' ? '. Relatório técnico: ' . $report : '.');
                 self::record((string) $machine['asset_itemtype'], (int) $machine['inventory_items_id'], $text, true, $cardId);
             } catch (Throwable $e) {

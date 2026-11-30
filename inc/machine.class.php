@@ -63,6 +63,8 @@ class PluginTrallaMachine extends CommonDBTM
                     (string) $row['asset_itemtype'], (int) $row['inventory_items_id'], (int) $row['id'], $cards_id
                 );
             }
+            // Sem escolha no card, mostra a que já está no ativo.
+            $row['technical_rating'] = (string) ($row['technical_rating'] ?? '') ?: (string) ($row['asset']['technical_rating'] ?? '');
             $machines[] = $row;
         }
 
@@ -211,6 +213,36 @@ class PluginTrallaMachine extends CommonDBTM
 
         $allowed['date_mod'] = tralla_now();
         return $DB->update('glpi_plugin_tralla_machines', $allowed, ['id' => $id]) !== false;
+    }
+
+    /** A coluna é criada em "Atualizar" do plugin. */
+    public static function hasTechnicalRating(): bool
+    {
+        global $DB;
+
+        return $DB->fieldExists('glpi_plugin_tralla_machines', 'technical_rating');
+    }
+
+    /**
+     * Grava a avaliação técnica na máquina e no ativo vinculado. O ativo só é alterado quando a
+     * escolha muda: o salvamento automático de outro campo não sobrescreve o que foi editado no GLPI.
+     */
+    public static function setTechnicalRating(int $id, $value): bool
+    {
+        global $DB;
+
+        $rating = tralla_normalize_technical_rating($value);
+        $machine = $rating !== '' && self::hasTechnicalRating() ? self::getMachine($id) : null;
+        if ($machine === null || (string) $machine['technical_rating'] === $rating) {
+            return false;
+        }
+        $DB->update('glpi_plugin_tralla_machines', [
+            'technical_rating' => $rating,
+            'date_mod'         => tralla_now(),
+        ], ['id' => $id]);
+        PluginTrallaAsset::writeRating((string) ($machine['asset_itemtype'] ?? ''), (int) $machine['inventory_items_id'], $rating);
+
+        return true;
     }
 
     public static function deleteMachine(int $id): bool
