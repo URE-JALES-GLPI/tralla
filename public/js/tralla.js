@@ -1079,10 +1079,8 @@
             function live(name) { return box ? box.querySelector('[data-machine-field="' + name + '"]') : null; }
             var statusEl = live('status');
             var reportEl = live('report');
-            var inventoryEl = live('needs_inventory');
             var status = String((statusEl ? statusEl.value : machine.status) || 'in_progress');
             var label = (labels.machine_statuses || {})[status] || machine.status_label || status;
-            var inventory = inventoryEl ? inventoryEl.checked : Number(machine.needs_inventory) === 1;
             if (!counts[label]) { counts[label] = 0; order.push(label); }
             counts[label] += 1;
 
@@ -1093,7 +1091,6 @@
             if (serial) { lines.push('Série: ' + serial); }
             if (tag && tag !== serial) { lines.push('Patrimônio: ' + tag); }
             lines.push('Status: ' + label);
-            if (inventory) { lines.push('Necessita inventariar: Sim'); }
             lines.push('Relatório: ' + (String((reportEl ? reportEl.value : machine.report) || '').trim() || 'Sem relatório'));
             return lines.join('\n');
         });
