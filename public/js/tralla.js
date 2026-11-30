@@ -1016,36 +1016,7 @@
         return 'Fazer manutenção técnica em ' + order.map(function (name) { return counts[name] + 'x ' + name; }).join(', ');
     }
 
-    /** Copia o texto do relatório (o que está na caixa, mesmo ainda não salvo). */
-    function copyCallReport(button) {
-        var section = button.closest('.tralla-call-report');
-        var field = section ? section.querySelector('#tralla-call-report') : null;
-        var text = field ? field.value : (section && section.querySelector('.tralla-detail-description')
-            ? section.querySelector('.tralla-detail-description').innerText : '');
-        text = String(text || '').trim();
-        if (!text || /^Ainda não há relatório\.?$/.test(text)) { toast('Não há relatório para copiar.', 'error'); return; }
-        function fallback() {
-            var area = document.createElement('textarea');
-            area.value = text;
-            area.setAttribute('readonly', '');
-            area.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-            document.body.appendChild(area);
-            area.select();
-            var ok = false;
-            try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
-            area.remove();
-            return ok;
-        }
-        function done(ok) { toast(ok ? 'Relatório copiado.' : 'Não consegui copiar o relatório.', ok ? 'success' : 'error'); }
-        if (navigator.clipboard && window.isSecureContext) {
-            navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallback()); });
-        } else {
-            done(fallback());
-        }
-    }
-
-    function copyCrmText(card) {
-        var text = crmTextFor(card);
+    function copyToClipboard(text, done) {
         function fallback() {
             // O GLPI roda em http (sem a API moderna de área de transferência): usa o método clássico.
             var area = document.createElement('textarea');
@@ -1059,14 +1030,92 @@
             area.remove();
             return ok;
         }
-        function done(ok) {
-            toast(ok ? 'Copiado: ' + text : 'Não consegui copiar. Texto: ' + text, ok ? 'success' : 'error', ok ? 6000 : 15000);
-        }
         if (navigator.clipboard && window.isSecureContext) {
             navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallback()); });
         } else {
             done(fallback());
         }
+    }
+
+    /** Copia o texto do relatório (o que está na caixa, mesmo ainda não salvo). */
+    function copyCallReport(button) {
+        var section = button.closest('.tralla-call-report');
+        var field = section ? section.querySelector('#tralla-call-report') : null;
+        var text = field ? field.value : (section && section.querySelector('.tralla-detail-description')
+            ? section.querySelector('.tralla-detail-description').innerText : '');
+        text = String(text || '').trim();
+        if (!text || /^Ainda não há relatório\.?$/.test(text)) { toast('Não há relatório para copiar.', 'error'); return; }
+        copyToClipboard(text, function (ok) {
+            toast(ok ? 'Relatório copiado.' : 'Não consegui copiar o relatório.', ok ? 'success' : 'error');
+        });
+    }
+
+    function copyCrmText(card) {
+        var text = crmTextFor(card);
+        copyToClipboard(text, function (ok) {
+            toast(ok ? 'Copiado: ' + text : 'Não consegui copiar. Texto: ' + text, ok ? 'success' : 'error', ok ? 6000 : 15000);
+        });
+    }
+
+    function finishedCrmMachines(card) {
+        return (Number(card.stage) === 2 && card.parent ? card.parent.machines : card.machines) || [];
+    }
+
+    function finishedCrmReport(card) {
+        // Vale o que está na tela, mesmo que o salvamento automático ainda não tenha terminado.
+        var field = modalRoot ? modalRoot.querySelector('#tralla-call-report') : null;
+        var source = Number(card.stage) === 2 && card.parent ? card.parent : card;
+        return String(field ? field.value : (source.service_report || '')).trim();
+    }
+
+    /** Relatório do card para o CRM: resumo por status e a situação de cada máquina. */
+    function finishedCrmTextFor(card) {
+        var machines = finishedCrmMachines(card);
+        var report = finishedCrmReport(card);
+        var counts = {};
+        var order = [];
+        var blocks = machines.map(function (machine, index) {
+            var box = modalRoot ? modalRoot.querySelector('[data-machine-id="' + Number(machine.id) + '"]') : null;
+            function live(name) { return box ? box.querySelector('[data-machine-field="' + name + '"]') : null; }
+            var statusEl = live('status');
+            var reportEl = live('report');
+            var doneEl = live('service_done');
+            var inventoryEl = live('needs_inventory');
+            var status = String((statusEl ? statusEl.value : machine.status) || 'in_progress');
+            var label = (labels.machine_statuses || {})[status] || machine.status_label || status;
+            var done = serviceDoneAllowed(status) && (doneEl ? doneEl.checked : Number(machine.service_done) === 1);
+            var inventory = inventoryEl ? inventoryEl.checked : Number(machine.needs_inventory) === 1;
+            if (!counts[label]) { counts[label] = 0; order.push(label); }
+            counts[label] += 1;
+
+            var asset = machine.asset || {};
+            var serial = String(asset.serial || machine.serial || '').trim();
+            var tag = String(asset.otherserial || '').trim();
+            var lines = [machineDisplayTitle(machine, index + 1)];
+            if (serial) { lines.push('Série: ' + serial); }
+            if (tag && tag !== serial) { lines.push('Patrimônio: ' + tag); }
+            lines.push('Status: ' + label);
+            lines.push('Serviço realizado: ' + (done ? 'Sim' : 'Não'));
+            if (inventory) { lines.push('Necessita inventariar: Sim'); }
+            lines.push('Relatório: ' + (String((reportEl ? reportEl.value : machine.report) || '').trim() || 'Sem relatório'));
+            return lines.join('\n');
+        });
+
+        var head = [displayCardCode(card.code, card.id) + ' - ' + String(card.name || '').trim()];
+        if (card.technician_name) { head.push('Técnico: ' + card.technician_name); }
+        if (machines.length) {
+            head.push('Total: ' + machines.length + (machines.length === 1 ? ' máquina' : ' máquinas') + ' ('
+                + order.map(function (label) { return counts[label] + ' ' + label; }).join(', ') + ')');
+        }
+        var parts = [head.join('\n')];
+        if (report) { parts.push('Relatório do atendimento:\n' + report); }
+        return parts.concat(blocks).join('\n\n');
+    }
+
+    function copyFinishedCrmText(card) {
+        copyToClipboard(finishedCrmTextFor(card), function (ok) {
+            toast(ok ? 'Texto finalizado do CRM copiado.' : 'Não consegui copiar o texto finalizado do CRM.', ok ? 'success' : 'error');
+        });
     }
 
     function toast(message, type, duration) {
@@ -2780,6 +2829,13 @@
                 : 'Nenhuma ação disponível para o seu perfil neste estado.';
         }
 
+        // Disponível para todos que veem o card, em qualquer etapa.
+        if (finishedCrmMachines(card).length || String(((Number(card.stage) === 2 && card.parent) || card).service_report || '').trim()) {
+            buttons += '<button type="button" class="tralla-btn tralla-btn-ghost" data-card-action="copy_crm_finished"'
+                + ' title="Copia a situação e o relatório de todas as máquinas">'
+                + '<i class="ti ti-clipboard-text"></i> Copiar texto Finalizado CRM</button>';
+        }
+
         return '<div class="tralla-card"><h3>Ações</h3>'
             + '<div class="tralla-form">' + buttons + '</div>'
             + (note ? '<p class="tralla-muted" style="font-size:11px;margin-top:8px">' + esc(note) + '</p>' : '')
@@ -4430,6 +4486,10 @@
         }
         if (action === 'edit') {
             openEditModal(activeCard);
+            return;
+        }
+        if (action === 'copy_crm_finished') {
+            copyFinishedCrmText(activeCard);
             return;
         }
         if (action === 'copy_crm') {
