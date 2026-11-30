@@ -2239,7 +2239,7 @@
             var layer = document.createElement('div');
             layer.className = 'tralla-dialog-layer';
             layer.innerHTML = '<div class="tralla-dialog-backdrop" data-dialog-backdrop></div>'
-                + '<div class="tralla-modal tralla-dialog tralla-dialog-primary tralla-confirm-dialog tralla-priority-dialog" role="dialog" aria-modal="true"'
+                + '<div class="tralla-modal tralla-dialog tralla-dialog-primary tralla-confirm-dialog tralla-priority-dialog tralla-transfer-dialog" role="dialog" aria-modal="true"'
                 + ' aria-labelledby="' + uid + '-title">'
                 + '<div class="tralla-dialog-head">'
                 + '<span class="tralla-dialog-icon" aria-hidden="true"><i class="ti ti-arrows-exchange"></i></span>'
@@ -2259,7 +2259,7 @@
                 + '<span class="tralla-priority-text"><strong>Técnico</strong><small>'
                 + (targets.length ? 'Passa o card para outro técnico do quadro.' : 'Não há outros técnicos neste quadro.') + '</small></span></label>'
                 + '</div>'
-                + '<label class="tralla-field" data-transfer-user-field hidden style="margin:16px 0 0">'
+                + '<label class="tralla-field" data-transfer-user-field hidden>'
                 + '<span>Técnico</span><select data-transfer-user><option value="">Selecione o técnico</option>'
                 + targets.map(function (target) {
                     return '<option value="' + Number(target.id) + '">' + esc(target.name) + '</option>';

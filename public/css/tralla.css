@@ -5264,6 +5264,29 @@ body[data-theme="dark"] .tralla-dialog-danger .tralla-finalize-requirements {
 }
 .tralla-priority-dialog .tralla-dialog-actions { padding-top: 20px; }
 
+/* Transferir card: opções com ícone, realce da escolhida e respiro antes dos botões. */
+.tralla-transfer-dialog .tralla-priority-options { gap: 10px; margin: 18px 24px 24px; }
+.tralla-transfer-dialog .tralla-priority-option { border-radius: 10px; gap: 14px; margin: 0; padding: 14px 16px; transition: background .15s, border-color .15s; }
+.tralla-transfer-dialog .tralla-priority-option:hover { background: var(--tr-surface-2); }
+.tralla-transfer-dialog .tralla-priority-option:has(input:checked) { background: var(--tr-primary-soft); border-color: var(--tr-primary); box-shadow: none; }
+.tralla-transfer-dialog .tralla-priority-option:has(input:focus-visible) { outline: 2px solid var(--tr-primary); outline-offset: 2px; }
+.tralla-transfer-dialog .tralla-priority-option:has(input:disabled) { background: none; cursor: not-allowed; opacity: .55; }
+.tralla-transfer-dialog .tralla-priority-option input { accent-color: var(--tr-primary); height: 16px; margin: 0; order: 3; width: 16px; }
+.tralla-transfer-dialog .tralla-priority-tag { align-items: center; background: var(--tr-primary-soft); border-radius: 10px; color: var(--tr-primary); display: flex; height: 40px; justify-content: center; min-width: 0; padding: 0; width: 40px; }
+.tralla-transfer-dialog .tralla-priority-tag .ti { font-size: 20px; }
+.tralla-transfer-dialog .tralla-priority-option:has(input:checked) .tralla-priority-tag { background: var(--tr-primary); color: #fff; }
+.tralla-transfer-dialog .tralla-priority-text { flex: 1; gap: 3px; }
+.tralla-transfer-dialog .tralla-priority-text strong { color: var(--tr-text); font-size: 14px; line-height: 1.3; }
+.tralla-transfer-dialog .tralla-priority-text small { font-size: 12px; line-height: 1.4; }
+.tralla-transfer-dialog > .tralla-field { margin: 0 24px 24px !important; }
+.tralla-transfer-dialog > .tralla-field[hidden] { display: none !important; }
+.tralla-transfer-dialog .tralla-dialog-actions { padding: 16px 24px; }
+@media (max-width: 640px) {
+    .tralla-transfer-dialog .tralla-priority-options { margin: 16px 18px 20px; }
+    .tralla-transfer-dialog > .tralla-field { margin: 0 18px 20px !important; }
+    .tralla-transfer-dialog .tralla-dialog-actions { padding: 14px 18px calc(16px + env(safe-area-inset-bottom)); }
+}
+
 /* Bloco "Prioridade e SLA" no detalhe */
 .tralla-sla-card .tralla-sla-priority {
     display: inline-block; padding: 4px 10px; border-radius: 999px; color: #fff; font-weight: 800; font-size: 13px;
