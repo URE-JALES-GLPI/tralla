@@ -1098,13 +1098,11 @@
             return lines.join('\n');
         });
 
-        var head = [displayCardCode(card.code, card.id) + ' - ' + String(card.name || '').trim()];
-        if (card.technician_name) { head.push('Técnico: ' + card.technician_name); }
+        var parts = [];
         if (machines.length) {
-            head.push('Total: ' + machines.length + (machines.length === 1 ? ' máquina' : ' máquinas') + ' ('
+            parts.push('Total: ' + machines.length + (machines.length === 1 ? ' máquina' : ' máquinas') + ' ('
                 + order.map(function (label) { return counts[label] + ' ' + label; }).join(', ') + ')');
         }
-        var parts = [head.join('\n')];
         if (report) { parts.push('Relatório do atendimento:\n' + report); }
         return parts.concat(blocks).join('\n\n');
     }
