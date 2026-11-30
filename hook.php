@@ -295,9 +295,17 @@ function plugin_tralla_install(): bool
         $sourceId = (int) $codeCard['stage'] === 2
             ? (int) $codeCard['parent_cards_id']
             : (int) $codeCard['split_from_cards_id'];
-        $root = $sourceId > 0 && isset($visualRoots[$sourceId])
-            ? $visualRoots[$sourceId]
-            : (int) $codeCard['code_root_cards_id'];
+        // Numeração já gravada não é refeita: o card pausado que saiu da família guarda
+        // split_from_cards_id, mas tem número próprio.
+        if ((int) $codeCard['code_root_cards_id'] > 0) {
+            $root = (int) $codeCard['code_root_cards_id'];
+            $visualRoots[$cardId] = $root;
+            if ((int) $codeCard['stage'] !== 2) {
+                $visualNumbers[$root] = max($visualNumbers[$root] ?? 0, (int) $codeCard['family_seq']);
+            }
+            continue;
+        }
+        $root = $sourceId > 0 && isset($visualRoots[$sourceId]) ? $visualRoots[$sourceId] : 0;
         if ($root <= 0) {
             $root = (int) $codeCard['family_cards_id'] ?: $cardId;
         }

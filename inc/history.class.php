@@ -563,6 +563,7 @@ class PluginTrallaHistory extends CommonDBTM
             'split_requested'       => 'Separação solicitada',
             'split_approved'        => 'Separação aprovada',
             'split_rejected'        => 'Separação recusada',
+            'paused_detached'       => 'Card pausado virou card novo',
             'family_merged'         => 'Máquinas reunidas na origem',
             'edit_requested'        => 'Edição solicitada',
             'pause_requested'       => 'Pausa solicitada',

@@ -3333,7 +3333,8 @@
     function renderFamily(card) {
         var members = Array.isArray(card.family_members) ? card.family_members : [];
         var origin = card.split_from || null;
-        if (members.length <= 1 && !origin) {
+        var detached = card.detached_from || null;
+        if (members.length <= 1 && !origin && !detached) {
             return '';
         }
 
@@ -3346,7 +3347,12 @@
                 + '</button>';
         }).join('');
 
-        var originBlock = origin
+        var originBlock = detached
+            ? '<p class="tralla-split-origin"><i class="ti ti-git-branch"></i> Este card era o '
+                + '<button type="button" class="tralla-link-btn" data-open-card="' + Number(detached.root) + '">'
+                + esc(displayCardCode(detached.code, detached.root)) + '</button>'
+                + ' e virou um card novo porque estava pausado enquanto os demais já tinham sido finalizados.</p>'
+            : origin
             ? '<p class="tralla-split-origin"><i class="ti ti-git-branch"></i> Separado de '
                 + '<button type="button" class="tralla-link-btn" data-open-card="' + Number(origin.id) + '">'
                 + esc(displayCardCode(origin.code, origin.id)) + ' — ' + esc(origin.name) + '</button></p>'

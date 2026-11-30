@@ -22,6 +22,33 @@ if (!function_exists('tralla_finalization_partition')) {
     }
 }
 
+if (!function_exists('tralla_family_paused_to_detach')) {
+    /**
+     * Cards pausados que devem sair da família para liberar os já finalizados.
+     *
+     * @return int[]|null null quando a família ainda não pode ser liberada (algum card em
+     *                    andamento ou nenhum finalizado); [] quando todos já terminaram.
+     */
+    function tralla_family_paused_to_detach(array $members): ?array
+    {
+        $ready = 0;
+        $paused = [];
+        foreach ($members as $member) {
+            $status = (string) ($member['status'] ?? '');
+            if (in_array($status, ['approved', 'withdrawal'], true)) {
+                $ready++;
+            } elseif (!empty($member['is_paused']) && in_array($status, ['pending', 'in_progress'], true)
+                && (string) ($member['workflow_type'] ?? 'maintenance') !== 'call') {
+                $paused[] = (int) ($member['id'] ?? 0);
+            } else {
+                return null;
+            }
+        }
+
+        return $ready > 0 ? $paused : null;
+    }
+}
+
 if (!function_exists('tralla_normalize_call_categories')) {
     /**
      * Valida as categorias vindas da tela de configuração.

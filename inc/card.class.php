@@ -224,6 +224,7 @@ class PluginTrallaCard extends CommonDBTM
             $card['pause_codes'] = $codesByCard[$codeOwner] ?? ['crm_code' => '', 'external_ticket_code' => ''];
             $card['search_codes'] = implode(' ', array_filter(array_merge(
                 array_values($card['pause_codes']),
+                [self::detachedInfo($card)['code'] ?? ''],
                 array_map(static fn (array $m): string => $assetSearchText[(int) $m['id']] ?? '', $machines)
             )));
             $card['code'] = tralla_display_code($card, $boardType);
@@ -513,11 +514,14 @@ class PluginTrallaCard extends CommonDBTM
             if ($origin !== null) {
                 $card['split_from'] = [
                     'id'   => (int) $origin['id'],
-                    'code' => tralla_display_code($origin, $boardType),
+                    // Se a origem saiu da família, vale o código que ela tinha na separação.
+                    'code' => self::detachedInfo($origin)['code'] ?? tralla_display_code($origin, $boardType),
                     'name' => (string) $origin['name'],
                 ];
             }
         }
+        $card['detached_from'] = (int) $card['stage'] === 1
+            ? self::detachedInfo(['edit_payload' => $rawEditPayload]) : null;
 
         if ((int) $card['stage'] === 2 && (string) ($card['approval_kind'] ?? '') === 'edit') {
             $payload = json_decode($rawEditPayload, true);
@@ -668,12 +672,26 @@ class PluginTrallaCard extends CommonDBTM
                 'date_finalized'  => $member['date_finalized'],
                 'is_archived'     => !empty($member['is_archived']),
             ];
-            if ((int) ($member['split_from_cards_id'] ?? 0) > 0) {
-                $children[] = ['id' => $memberId, 'from' => (int) $member['split_from_cards_id']];
-            }
         }
         if (count($result['members']) <= 1) {
             return $result;
+        }
+        // Pela origem, e não pela família: um card pausado que saiu dela continua
+        // correspondendo à sua aprovação de separação.
+        foreach ($DB->request([
+            'SELECT' => ['id', 'split_from_cards_id'],
+            'FROM'   => 'glpi_plugin_tralla_cards',
+            'WHERE'  => [
+                'stage'               => 1,
+                'split_from_cards_id' => new \Glpi\DBAL\QuerySubQuery([
+                    'SELECT' => 'parent_cards_id',
+                    'FROM'   => 'glpi_plugin_tralla_cards',
+                    'WHERE'  => ['family_cards_id' => $root, 'stage' => 2, 'approval_kind' => 'split', 'status' => 'approved'],
+                ]),
+            ],
+            'ORDER' => 'id ASC',
+        ]) as $child) {
+            $children[] = ['id' => (int) $child['id'], 'from' => (int) $child['split_from_cards_id']];
         }
 
         foreach ($DB->request([
@@ -3057,7 +3075,8 @@ class PluginTrallaCard extends CommonDBTM
         }
 
         return [
-            'card'     => self::getCardDetail($familyReady ? self::codeRoot($card) : $id, $userId),
+            // Relê o card: a raiz muda quando a original estava pausada e saiu da família.
+            'card'     => self::getCardDetail($familyReady ? self::codeRoot(self::getCard($id) ?? $card) : $id, $userId),
             'approval' => $approvalId > 0 ? self::getCardDetail($approvalId, $userId) : null,
             'family_ready' => $familyReady,
             'pending_card' => $pendingCardId > 0 ? self::getCardDetail($pendingCardId, $userId) : null,
@@ -3221,7 +3240,7 @@ class PluginTrallaCard extends CommonDBTM
             throw $e;
         }
 
-        $detailId = $approve && $familyReady ? self::codeRoot($parent) : $parentId;
+        $detailId = $approve && $familyReady ? self::codeRoot(self::getCard($parentId) ?? $parent) : $parentId;
         $detail = self::getCardDetail($detailId, $userId);
         $detail['family_ready'] = $familyReady;
 
@@ -4078,6 +4097,10 @@ class PluginTrallaCard extends CommonDBTM
             }
             PluginTrallaHistory::log($parentId, $userId, $kind . ($approve ? '_approved' : '_rejected'), $message);
             PluginTrallaHistory::log($approvalId, $userId, $approve ? 'approval_approved' : 'approval_rejected', $message);
+            if ($approve && $kind === 'pause' && (string) ($parent['workflow_type'] ?? 'maintenance') !== 'call') {
+                // Se o resto da família já terminou, este vira card novo e os demais são liberados.
+                self::syncFamilyWithdrawal($boardId, self::familyRoot($parent), $userId);
+            }
             $DB->commit();
         } catch (Throwable $e) {
             $DB->rollBack();
@@ -5182,7 +5205,8 @@ class PluginTrallaCard extends CommonDBTM
              FROM `glpi_plugin_tralla_cards`
              WHERE `stage` = 1 AND `is_archived` = 0 AND `is_deleted` = 0 AND `code_root_cards_id` > 0
              GROUP BY `code_root_cards_id`, `plugin_tralla_boards_id`
-             HAVING COUNT(*) > 1 AND SUM(`status` NOT IN ('approved', 'withdrawal')) = 0"
+             HAVING COUNT(*) > 1 AND SUM(`status` IN ('approved', 'withdrawal')) > 0
+                AND SUM(`status` NOT IN ('approved', 'withdrawal') AND `is_paused` = 0) = 0"
         );
         while ($row = $DB->fetchAssoc($result)) {
             $groups[] = $row;
@@ -5227,6 +5251,115 @@ class PluginTrallaCard extends CommonDBTM
         return preg_replace('/\s+/', ' ', $name) === self::NO_WITHDRAWAL_ENTITY;
     }
 
+    /** De onde veio o card pausado que saiu da família: ['code' => '97/3', 'root' => id] ou null. */
+    private static function detachedInfo(array $card): ?array
+    {
+        $payload = json_decode((string) ($card['edit_payload'] ?? ''), true);
+        $info = is_array($payload) ? ($payload['detached_from'] ?? null) : null;
+        if (!is_array($info) || (string) ($info['code'] ?? '') === '') {
+            return null;
+        }
+
+        return ['code' => (string) $info['code'], 'root' => (int) ($info['root'] ?? 0)];
+    }
+
+    /**
+     * Os cards pausados viram cards novos, com número próprio, para não segurar os que já
+     * terminaram. Continuam pausados e com o mesmo técnico, SLA, histórico e chamado.
+     *
+     * @return int raiz da família que fica (muda se a raiz original estava pausada)
+     */
+    private static function detachPausedCards(int $boards_id, array $rootCard, array $paused, array $ready, int $userId): int
+    {
+        global $DB;
+
+        $table = 'glpi_plugin_tralla_cards';
+        $now = tralla_now();
+        $oldRoot = (int) $rootCard['id'];
+        $root = $oldRoot;
+        $pausedIds = array_map(static fn (array $card): int => (int) $card['id'], array_values($paused));
+        // Códigos como estavam antes de qualquer mudança: 97/1, 97/3...
+        $codes = [];
+        foreach ($paused as $card) {
+            $codes[(int) $card['id']] = tralla_display_code($card, 'maintenance');
+        }
+        $rootCrm = (string) (self::codesForCard($oldRoot, (string) ($rootCard['edit_payload'] ?? ''))['crm_code'] ?? '');
+        $inherit = static function (array $card) use ($rootCrm): array {
+            $payload = json_decode((string) ($card['edit_payload'] ?? ''), true);
+            $payload = is_array($payload) ? $payload : [];
+            $own = self::codesForCard((int) $card['id'], (string) ($card['edit_payload'] ?? ''));
+            if ($rootCrm !== '' && (string) ($own['crm_code'] ?? '') === '') {
+                $payload['crm_code'] = $rootCrm;
+            }
+            return $payload;
+        };
+        $update = static function (array $fields, array $where) use ($DB, $table): void {
+            if ($DB->update($table, $fields, $where) === false) {
+                throw new RuntimeException('Falha ao separar o card pausado da família.');
+            }
+        };
+
+        // Trava o quadro para não repetir o número.
+        $DB->doQuery(sprintf('SELECT `id` FROM `glpi_plugin_tralla_boards` WHERE `id` = %d FOR UPDATE', $boards_id));
+        $row = $DB->request([
+            'SELECT' => ['MAX' => 'code_number AS max_number'],
+            'FROM'   => $table,
+            'WHERE'  => ['plugin_tralla_boards_id' => $boards_id],
+        ])->current();
+        $number = (int) ($row['max_number'] ?? 0);
+
+        if (in_array($oldRoot, $pausedIds, true)) {
+            // A raiz está pausada: o primeiro card pronto herda o número e a família.
+            $root = (int) $ready[0]['id'];
+            $update(['family_cards_id' => $root], ['family_cards_id' => $oldRoot]);
+            $update(['code_root_cards_id' => $root], ['code_root_cards_id' => $oldRoot]);
+            $update([
+                'code_number'  => tralla_code_number($oldRoot, $rootCard),
+                'edit_payload' => json_encode($inherit($ready[0]), JSON_UNESCAPED_UNICODE),
+                'date_mod'     => $now,
+            ], ['id' => $root]);
+        }
+
+        foreach ($paused as $card) {
+            $id = (int) $card['id'];
+            $number++;
+            $update([
+                'family_cards_id'    => $id,
+                'code_root_cards_id' => $id,
+                'code_number'        => $number,
+                'family_seq'         => 1,
+                'edit_payload'       => json_encode(
+                    ['detached_from' => ['code' => $codes[$id], 'root' => $root]] + $inherit($card),
+                    JSON_UNESCAPED_UNICODE
+                ),
+                'date_mod'           => $now,
+            ], ['id' => $id]);
+            // As aprovações acompanham o card; as de separação ficam, pois contam a história da família.
+            $update(
+                ['family_cards_id' => $id, 'code_root_cards_id' => $id],
+                ['parent_cards_id' => $id, 'stage' => 2, 'approval_kind' => ['<>', 'split']]
+            );
+            $position = 0;
+            foreach ($DB->request([
+                'SELECT' => ['id'],
+                'FROM'   => 'glpi_plugin_tralla_machines',
+                'WHERE'  => ['plugin_tralla_cards_id' => $id],
+                'ORDER'  => ['machine_number ASC', 'id ASC'],
+            ]) as $machine) {
+                $position++;
+                $DB->update('glpi_plugin_tralla_machines', ['machine_number' => $position], ['id' => (int) $machine['id']]);
+            }
+            PluginTrallaHistory::log($id, $userId, 'paused_detached',
+                'Este card era o ' . $codes[$id] . '. Como estava pausado e os demais da família já tinham sido finalizados, virou o card '
+                . $number . ' para não segurar a retirada deles.');
+            PluginTrallaHistory::log($root, $userId, 'paused_detached',
+                'O card pausado ' . $codes[$id] . ' virou o card ' . $number . ' para liberar os já finalizados.');
+        }
+        tralla_code_cache(true);
+
+        return $root;
+    }
+
     private static function syncFamilyWithdrawal(int $boards_id, int $root, int $userId): bool
     {
         global $DB;
@@ -5264,12 +5397,23 @@ class PluginTrallaCard extends CommonDBTM
             if ((int) $member['id'] === $root) {
                 $rootCard = $member;
             }
-            if (!in_array((string) $member['status'], ['approved', 'withdrawal'], true)) {
-                return false;
-            }
         }
-        if ($rootCard === null) {
+        $pausedIds = tralla_family_paused_to_detach($members);
+        if ($rootCard === null || $pausedIds === null) {
             return false;
+        }
+        if ($pausedIds !== []) {
+            $paused = array_filter($members, static fn (array $m): bool => in_array((int) $m['id'], $pausedIds, true));
+            $members = array_values(array_filter($members, static fn (array $m): bool => !in_array((int) $m['id'], $pausedIds, true)));
+            usort($members, static fn (array $a, array $b): int => [(int) $a['family_seq'], (int) $a['id']] <=> [(int) $b['family_seq'], (int) $b['id']]);
+            $root = self::detachPausedCards($boards_id, $rootCard, $paused, $members, $userId);
+            foreach ($members as &$member) {
+                $member = self::getCard((int) $member['id']) ?? $member;
+                if ((int) $member['id'] === $root) {
+                    $rootCard = $member;
+                }
+            }
+            unset($member);
         }
 
         // Manutenção da própria URE não tem retirada: vai direto para Concluído.
@@ -5886,6 +6030,8 @@ class PluginTrallaCard extends CommonDBTM
             'WHERE'  => [
                 'split_from_cards_id' => $id,
                 'stage'               => 1,
+                // Card pausado que saiu da família é independente: não é apagado junto.
+                'code_root_cards_id'  => self::codeRoot($card),
             ],
         ]) as $child) {
             $childIds[] = (int) $child['id'];

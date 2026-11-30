@@ -172,5 +172,14 @@ check('repeated category rejected', tralla_normalize_call_categories([
 ])['error'] !== '');
 check('empty list rejected', tralla_normalize_call_categories([])['error'] !== '');
 
+$ready = ['id' => 1, 'status' => 'approved'];
+$paused = ['id' => 3, 'status' => 'in_progress', 'is_paused' => 1];
+check('all ready releases without detaching', tralla_family_paused_to_detach([$ready, ['id' => 2, 'status' => 'withdrawal']]) === []);
+check('paused card is detached', tralla_family_paused_to_detach([$ready, ['id' => 2] + $ready, $paused]) === [3]);
+check('several paused cards are detached', tralla_family_paused_to_detach([['id' => 4] + $paused, $ready, $paused]) === [4, 3]);
+check('running card still blocks', tralla_family_paused_to_detach([$ready, $paused, ['id' => 5, 'status' => 'in_progress', 'is_paused' => 0]]) === null);
+check('only paused cards stay together', tralla_family_paused_to_detach([$paused, ['id' => 4] + $paused]) === null);
+check('deletion pending still blocks', tralla_family_paused_to_detach([$ready, ['status' => 'deletion_pending'] + $paused]) === null);
+
 if ($failures > 0) { fwrite(STDERR, "{$failures} failure(s)\n"); exit(1); }
 echo "OK\n";
