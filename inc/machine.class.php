@@ -59,6 +59,7 @@ class PluginTrallaMachine extends CommonDBTM
             $row['asset'] = (int) ($row['inventory_items_id'] ?? 0) > 0 && (string) ($row['asset_itemtype'] ?? '') !== ''
                 ? PluginTrallaAsset::describe((string) $row['asset_itemtype'], (int) $row['inventory_items_id']) : null;
             if ($row['asset'] !== null) {
+                $row['asset']['inventory'] = PluginTrallaAsset::inventoryInfo((string) $row['asset_itemtype'], (int) $row['inventory_items_id']);
                 $row['asset']['previous'] = PluginTrallaAsset::previousCards(
                     (string) $row['asset_itemtype'], (int) $row['inventory_items_id'], (int) $row['id'], $cards_id
                 );
@@ -212,7 +213,14 @@ class PluginTrallaMachine extends CommonDBTM
         }
 
         $allowed['date_mod'] = tralla_now();
-        return $DB->update('glpi_plugin_tralla_machines', $allowed, ['id' => $id]) !== false;
+        $before = isset($allowed['status']) ? self::getMachine($id) : null;
+        $updated = $DB->update('glpi_plugin_tralla_machines', $allowed, ['id' => $id]) !== false;
+        // Só quando passa a Em andamento: salvar outro campo não mexe no ativo.
+        if ($updated && ($allowed['status'] ?? '') === 'in_progress'
+            && !in_array((string) ($before['status'] ?? ''), ['', 'in_progress'], true)) {
+            PluginTrallaAsset::syncWorking($id);
+        }
+        return $updated;
     }
 
     /** A coluna é criada em "Atualizar" do plugin. */

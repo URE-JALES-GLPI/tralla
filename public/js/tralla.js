@@ -2959,9 +2959,16 @@
                 + previous.slice(0, 4).map(function (card) { return esc(card.code) + ' (' + esc(card.date) + ')'; }).join(', ')
                 + (previous.length > 4 ? ' e mais ' + (previous.length - 4) : '') + '</span>'
             : '<span class="tralla-asset-prev"><i class="ti ti-sparkles" aria-hidden="true"></i> Primeira manutenção deste ativo no Tralla</span>';
+        var inv = asset.inventory || null;
+        var request = inv && inv.request ? inv.request : null;
+        var inventoryLine = !inv ? '' : '<small><i class="ti ti-clipboard-list" aria-hidden="true"></i> No GLPI: <strong>' + esc(inv.state || 'sem status')
+            + '</strong> · Inventário: <strong>' + esc(inv.status) + '</strong>' + (inv.locked ? ' · em transferência' : '') + '</small>'
+            + (request ? '<small style="color:var(--tr-warning,#b26a00)" title="' + attr(request.reason) + '"><i class="ti ti-school" aria-hidden="true"></i> A escola pediu <strong>'
+                + esc(request.status) + '</strong> (' + esc(request.by) + ', ' + esc(request.at) + '), aguardando aprovação'
+                + (request.url ? ' · <a href="' + attr(request.url) + '" target="_blank" rel="noopener">Aprovar ou recusar</a>' : '') + '</small>' : '');
         return '<div class="tralla-asset-link is-linked"><i class="ti ti-device-laptop" aria-hidden="true"></i>'
             + '<span class="tralla-asset-link-text"><strong>' + esc(asset.name || ('#' + asset.id)) + '</strong>'
-            + ' <small>' + esc(asset.type_label || '') + '</small><small>' + esc(assetSummary(asset)) + '</small>' + previousLine + '</span>'
+            + ' <small>' + esc(asset.type_label || '') + '</small><small>' + esc(assetSummary(asset)) + '</small>' + inventoryLine + previousLine + '</span>'
             + '<a class="tralla-icon-btn" href="' + attr(asset.url) + '" target="_blank" rel="noopener" title="Abrir o ativo no GLPI"><i class="ti ti-external-link"></i></a>'
             + (canEdit ? '<button type="button" class="tralla-icon-btn" data-asset-link="' + Number(machine.id) + '" title="Trocar ativo"><i class="ti ti-replace"></i></button>'
                 + '<button type="button" class="tralla-icon-btn" data-asset-unlink="' + Number(machine.id) + '" title="Desvincular"><i class="ti ti-unlink"></i></button>' : '')

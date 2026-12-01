@@ -524,6 +524,7 @@ class PluginTrallaAsset
         PluginTrallaHistory::log($cardId, $userId, 'asset_linked',
             'Máquina vinculada ao ativo "' . ($asset['name'] ?? ('#' . $itemsId)) . '"'
             . (($asset['otherserial'] ?? '') !== '' ? ' (patrimônio ' . $asset['otherserial'] . ')' : '') . '.');
+        self::syncWorking($machineId);
     }
 
     /** Campo personalizado "Avaliação Técnica" dos ativos (mesmo nome usado pelo Cadastro de Inventário). */
@@ -731,8 +732,75 @@ class PluginTrallaAsset
         return (int) $DB->insertId();
     }
 
+    /** Status da máquina no Tralla => status do plugin Inventário de Ativos. */
+    private const INVENTORY_STATUS = [
+        'done'           => 'ativo',
+        'not_repairable' => 'inservivel',
+        'warranty'       => 'garantia',
+        'damaged'        => 'inativo',
+    ];
+
+    /** true quando o Inventário cuida deste ativo (mesmo que recuse, por estar em transferência). */
+    private static function applyInventory(string $itemtype, int $itemsId, string $status, string $reason, int $stateId = 0): bool
+    {
+        $class = '\\GlpiPlugin\\Assetmgrstatus\\RemoteStatus';
+        if (!class_exists($class) || !method_exists($class, 'applyFromTralla')) {
+            return false;
+        }
+        $result = $class::applyFromTralla($itemtype, $itemsId, $status, $reason, $stateId);
+        if ($result === false) {
+            error_log('[Tralla] ativo ' . $itemtype . ' #' . $itemsId . ' em transferência: status não alterado.');
+        }
+        return $result !== null;
+    }
+
+    /** Máquina em andamento num card já liberado: o ativo fica em Manutenção no Inventário. */
+    public static function syncWorking(int $machineId): void
+    {
+        try {
+            if (!self::canLink()) {
+                return;
+            }
+            $machine = PluginTrallaMachine::getMachine($machineId);
+            $itemsId = (int) ($machine['inventory_items_id'] ?? 0);
+            $itemtype = (string) ($machine['asset_itemtype'] ?? '');
+            if ($machine === null || $itemsId <= 0 || $itemtype === ''
+                || !in_array((string) $machine['status'], ['', 'in_progress'], true)) {
+                return;
+            }
+            $card = PluginTrallaCard::getCard((int) $machine['plugin_tralla_cards_id']);
+            if ($card === null || !empty($card['is_draft']) || !empty($card['is_locked']) || !empty($card['is_archived'])
+                || !empty($card['is_deleted']) || (int) $card['stage'] !== 1) {
+                return;
+            }
+            self::applyInventory($itemtype, $itemsId, 'manutencao', 'Em andamento no Tralla, ' . self::cardLabel((int) $card['id']) . '.');
+        } catch (Throwable $e) {
+            error_log('[Tralla] ativo em manutenção: ' . $e->getMessage());
+        }
+    }
+
+    /** Card liberado ou rascunho publicado: vale para todas as máquinas dele. */
+    public static function syncWorkingCard(int $cardId): void
+    {
+        global $DB;
+        foreach ($DB->request(['SELECT' => ['id'], 'FROM' => 'glpi_plugin_tralla_machines', 'WHERE' => ['plugin_tralla_cards_id' => $cardId]]) as $row) {
+            self::syncWorking((int) $row['id']);
+        }
+    }
+
+    /** Status atual no GLPI/Inventário e pedido da escola esperando aprovação (null se não se aplica). */
+    public static function inventoryInfo(string $itemtype, int $itemsId): ?array
+    {
+        $class = '\\GlpiPlugin\\Assetmgrstatus\\RemoteStatus';
+        try {
+            return class_exists($class) && method_exists($class, 'assetInfo') ? $class::assetInfo($itemtype, $itemsId) : null;
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
     /** Pelo resultado da máquina no card, atualiza o status do ativo vinculado no GLPI. */
-    private static function applyMachineState(string $itemtype, int $itemsId, string $machineStatus): void
+    private static function applyMachineState(string $itemtype, int $itemsId, string $machineStatus, int $cardId): void
     {
         global $DB;
         $name = self::STATE_NAMES[$machineStatus] ?? '';
@@ -742,6 +810,11 @@ class PluginTrallaAsset
         try {
             $stateId = self::stateId($name);
             if ($stateId <= 0) {
+                return;
+            }
+            // Ativo do Inventário: muda pelas regras dele, com histórico e respeitando a transferência.
+            if (self::applyInventory($itemtype, $itemsId, self::INVENTORY_STATUS[$machineStatus],
+                'Resultado da manutenção no Tralla, ' . self::cardLabel($cardId) . '.', $stateId)) {
                 return;
             }
             $item = function_exists('getItemForItemtype') ? getItemForItemtype($itemtype) : null;
@@ -773,7 +846,7 @@ class PluginTrallaAsset
                 if ($machine === null || (int) ($machine['inventory_items_id'] ?? 0) <= 0 || (string) ($machine['asset_itemtype'] ?? '') === '') {
                     continue;
                 }
-                self::applyMachineState((string) $machine['asset_itemtype'], (int) $machine['inventory_items_id'], (string) $machine['status']);
+                self::applyMachineState((string) $machine['asset_itemtype'], (int) $machine['inventory_items_id'], (string) $machine['status'], $cardId);
                 $report = trim((string) ($machine['report'] ?? ''));
                 $text = 'Manutenção no ' . self::cardLabel($cardId) . ' — resultado: '
                     . ($statusLabels[(string) $machine['status']] ?? (string) $machine['status'])

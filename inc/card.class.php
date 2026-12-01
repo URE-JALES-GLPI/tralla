@@ -2018,6 +2018,7 @@ class PluginTrallaCard extends CommonDBTM
                 PluginTrallaHistory::log($id, $userId, 'draft_published', $message);
             }
             $DB->commit();
+            PluginTrallaAsset::syncWorkingCard($id);
         } catch (Throwable $e) {
             $DB->rollBack();
             throw $e;
@@ -3381,6 +3382,7 @@ class PluginTrallaCard extends CommonDBTM
             $DB->rollBack();
             throw $e;
         }
+        PluginTrallaAsset::syncWorkingCard($parentId);
 
         return self::getCardDetail($parentId, $userId);
     }
