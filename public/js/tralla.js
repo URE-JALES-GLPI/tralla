@@ -720,6 +720,7 @@
     var labels = state.labels || {};
     var activeCard = null;
     var openCardRequest = 0;
+    var stateSequence = 0;
     var dragCardId = null;
     var dragSource = null;
     var dragPreview = null;
@@ -1176,6 +1177,7 @@
         if (!next || !Array.isArray(next.lists) || !Array.isArray(next.cards)) {
             return;
         }
+        stateSequence++;
         state.lists = next.lists;
         state.cards = next.cards;
         if (data.version) {
@@ -1257,6 +1259,7 @@
                 return;
             }
 
+            var sequence = stateSequence;
             var data = await api('board_poll', {
                 boards_id: state.board.id,
                 after_id: lastActivityId
@@ -1267,7 +1270,8 @@
                     lists: data.state.lists || [],
                     cards: data.state.cards || []
                 });
-                if (nextJson !== lastStateJson) {
+                // Consulta que saiu antes de uma ação não pode desfazer o resultado dela.
+                if (nextJson !== lastStateJson && sequence === stateSequence) {
                     applyState(data);
                 }
             }
@@ -4073,18 +4077,61 @@
         layer.querySelector('[data-tech-close]').focus();
     }
 
+    /** Trava o card aberto enquanto outro carrega: o conteúdo antigo não pode ser lido nem clicado. */
+    function freezeModal(frozen) {
+        if (!modalRoot) { return; }
+        modalRoot.querySelectorAll('.tralla-approval-navigation, .tralla-modal-head > div, .tralla-modal-body').forEach(function (element) {
+            element.inert = frozen;
+            element.style.opacity = frozen ? '0.25' : '';
+        });
+        var note = modalRoot.querySelector('[data-card-loading]');
+        if (note) { note.remove(); }
+        var title = modalRoot.querySelector('.tralla-modal-head > div');
+        if (frozen && title) {
+            title.insertAdjacentHTML('afterend', '<strong data-card-loading role="status">'
+                + '<i class="ti ti-loader-2"></i> Carregando...</strong>');
+        }
+    }
+
+    /** true: abriu; false: falhou (o card anterior continua); null: outro card foi pedido ou o modal foi fechado. */
     async function openCard(id, splitView) {
         var requestId = ++openCardRequest;
+        var previousCard = activeCard;
         try {
-            if (isUpdates && activeCard && Number(activeCard.id) !== Number(id)) {
-                await flushUpdateText();
+            if (previousCard && Number(previousCard.id) !== Number(id)) {
+                freezeModal(true);
+                if (isUpdates) {
+                    await flushUpdateText();
+                }
             }
             var card = await api('card_get', splitView ? { id: id, split_view: 1 } : { id: id });
-            if (requestId !== openCardRequest) { return; }
+            if (requestId !== openCardRequest) { return null; }
             activeCard = card;
             renderCardModal(card);
+            return true;
         } catch (error) {
-            if (requestId === openCardRequest) { toast(error.message, 'error'); }
+            if (requestId !== openCardRequest) { return null; }
+            // A tela e o card em uso precisam ser sempre o mesmo.
+            activeCard = previousCard;
+            freezeModal(false);
+            toast(error.message, 'error');
+            return false;
+        }
+    }
+
+    /** Depois de uma decisão: vai para o próximo da fila; com a fila vazia, abre o card de resultado ou fecha. */
+    async function openNextApproval(cardId, position, fallbackId) {
+        var remaining = approvalCardsInBoard().filter(function (item) { return Number(item.id) !== Number(cardId); });
+        var nextId = remaining.length
+            ? remaining[Math.min(Math.max(position, 0), remaining.length - 1)].id
+            : Number(fallbackId || 0);
+        if (!nextId) {
+            closeModal();
+            return;
+        }
+        if (await openCard(nextId) === false) {
+            closeModal();
+            refreshState().catch(function () { /* o quadro atualiza na próxima consulta */ });
         }
     }
 
@@ -4503,6 +4550,39 @@
         var chosenSeintec = 0;
         var chosenBackup = null;
         var departingCard = Object.assign({}, activeCard);
+        var decisionPosition = approvalCardsInBoard().findIndex(function (item) { return Number(item.id) === Number(cardId); });
+        var decisionSent = false;
+        var decisionDone = false;
+        var decisionRequest = 0;
+
+        /** Trava a tela durante a decisão; fechar ou trocar de card nesse meio tempo cancela a ida ao próximo. */
+        function beginDecision() {
+            decisionSent = true;
+            decisionRequest = ++openCardRequest;
+            setBusy(button, true);
+            freezeModal(true);
+        }
+
+        async function afterDecision(fallbackId) {
+            decisionDone = true;
+            if (decisionRequest === openCardRequest) {
+                await openNextApproval(cardId, decisionPosition, fallbackId);
+            }
+        }
+
+        async function decisionFailed(error) {
+            toast(error.message, 'error');
+            try { await refreshState(); } catch (ignored) { /* mantém o card na tela */ }
+            if (decisionDone || decisionRequest !== openCardRequest) { return; }
+            var stillWaiting = approvalCardsInBoard().some(function (item) { return Number(item.id) === Number(cardId); });
+            if (decisionPosition >= 0 && !stillWaiting) {
+                // Já foi decidido (por outra pessoa, por exemplo): este card não pode ficar na tela.
+                await openNextApproval(cardId, decisionPosition, 0);
+                return;
+            }
+            freezeModal(false);
+            setBusy(button, false);
+        }
 
         if (action === 'split') {
             openSplitModal(activeCard);
@@ -4523,15 +4603,14 @@
 
         if (action === 'whatsapp_ack') {
             try {
-                setBusy(button, true);
+                beginDecision();
                 var acknowledged = await api('whatsapp_watch_ack', { id: cardId });
                 applyState(acknowledged);
                 scheduleDepartingCard(departingCard, 'approved');
                 toast('Chamado criado. O card sai de Aprovação em 10 segundos.', 'success');
-                closeModal();
+                await afterDecision(0);
             } catch (error) {
-                toast(error.message, 'error');
-                setBusy(button, false);
+                await decisionFailed(error);
             }
             return;
         }
@@ -4797,7 +4876,7 @@
                 })) {
                     return;
                 }
-                setBusy(button, true);
+                beginDecision();
                 var rejected = await api('reject_card', { id: cardId, reason: rejectReason });
                 applyState(rejected);
                 scheduleDepartingCard(departingCard, 'rejected');
@@ -4813,7 +4892,7 @@
                                     : 'Manutenção reprovada. O card voltou para Em Andamento.'))),
                     'success'
                 );
-                await openCard(rejected.card.id);
+                await afterDecision(rejected.card.id);
                 return;
             }
 
@@ -4967,42 +5046,35 @@
                         + (data.pending_card ? ' Máquinas pendentes no card ' + displayCardCode(data.pending_card.code, data.pending_card.id) + '.' : ''), 'success');
                 await openCard(data.approval ? data.approval.id : data.card.id);
             } else if (action === 'approve') {
-                var approvalPosition = isCallReleaseApproval
-                    ? approvalCardsInBoard().findIndex(function (item) { return Number(item.id) === Number(cardId); })
-                    : -1;
+                beginDecision();
                 data = await api('approve_card', { id: cardId, priority: chosenPriority, code: chosenCode, seintec: chosenSeintec,
                     backup_ids: chosenBackup ? JSON.stringify(chosenBackup) : undefined });
                 applyState(data);
                 scheduleDepartingCard(departingCard, 'approved');
                 if (isDeletionApproval) {
                     toast('Exclusão aprovada. Card movido para Excluídos.', 'success');
-                    closeModal();
+                    await afterDecision(0);
                 } else if (isEditApproval) {
                     toast('Edição aprovada e aplicada.', 'success');
-                    await openCard(data.card.id);
+                    await afterDecision(data.card.id);
                 } else if (isSplitApproval) {
                     toast('Separação aprovada. Novo card criado.', 'success');
-                    await openCard(data.card.id);
+                    await afterDecision(data.card.id);
                 } else if (kind === 'transfer' || kind === 'takeover') {
                     toast('Transferência aprovada.', 'success');
-                    await openCard(data.card.id);
+                    await afterDecision(data.card.id);
                 } else if (kind === 'pause' || kind === 'resume') {
                     toast(kind === 'pause' ? 'Card pausado.' : 'Card despausado.', 'success');
-                    await openCard(data.card.id);
+                    await afterDecision(data.card.id);
                 } else if (isCallReleaseApproval) {
                     toast('Card liberado como ' + (priorityInfo(chosenPriority).label || chosenPriority) + '. Um técnico já pode clicar em Pegar.', 'success');
-                    var remainingApprovals = approvalCardsInBoard();
-                    if (remainingApprovals.length) {
-                        await openCard(remainingApprovals[Math.min(Math.max(approvalPosition, 0), remainingApprovals.length - 1)].id);
-                    } else {
-                        closeModal();
-                    }
+                    await afterDecision(0);
                 } else {
                     toast(departingCard.workflow_type === 'call'
                         ? 'Chamado aprovado e concluído.' : data.card.family_ready
                         ? (data.card.status === 'done' ? 'Manutenção aprovada e concluída (URE, sem retirada).' : 'Manutenção aprovada. Família reunida para retirada.')
                         : 'Manutenção aprovada. Aguardando os demais cards da família.', 'success');
-                    await openCard(data.card.id);
+                    await afterDecision(data.card.id);
                 }
             } else if (action === 'withdraw') {
                 data = await api('confirm_withdrawal', { id: cardId });
@@ -5011,6 +5083,10 @@
                 await openCard(data.card.id);
             }
         } catch (error) {
+            if (decisionSent) {
+                await decisionFailed(error);
+                return;
+            }
             toast(error.message, 'error');
             setBusy(button, false);
         }
