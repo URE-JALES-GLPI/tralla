@@ -948,10 +948,10 @@ class PluginTrallaCard extends CommonDBTM
             'delete_machine'   => $canEditMachines && !$isCall,
             'split'            => $canSplit,
             'edit_request'     => $canEditRequest,
-            // Texto pronto para abrir o chamado no CRM: só aprovador, em card de manutenção com máquinas.
-            'copy_crm_text'    => $boardType === 'maintenance' && ($stage === 2 || ($stage === 1 && !$isCall))
+            // Texto pronto para abrir o chamado no CRM: só aprovador, em card com máquinas ou em chamado.
+            'copy_crm_text'    => $boardType === 'maintenance' && in_array($stage, [1, 2], true)
                 && empty($card['is_deleted']) && empty($card['is_archived'])
-                && (($card['machines'] ?? []) !== [] || (array) ($card['parent']['machines'] ?? []) !== [])
+                && ($isCall || ($card['machines'] ?? []) !== [] || (array) ($card['parent']['machines'] ?? []) !== [])
                 && self::userIsApprover($userId, $boardId),
             'take'            => $canTake,
             'assign_technician' => $canTake && $isAdmin,

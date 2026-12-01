@@ -1006,6 +1006,12 @@
 
     /** "Fazer manutenção técnica em 2x Notebook Positivo, 5x Tablet Positivo" para abrir o chamado no CRM. */
     function crmTextFor(card) {
+        if (card.workflow_type === 'call') {
+            // Chamado não tem máquina: categoria, subcategoria e o que foi relatado.
+            var about = [card.call_category, card.call_subcategory].map(function (part) { return String(part || '').trim(); }).filter(Boolean).join(' - ');
+            var description = String(card.description || '').trim();
+            return about && description ? about + ': ' + description : (about || description);
+        }
         var counts = {};
         var order = [];
         (Number(card.stage) === 2 && card.parent ? (card.parent.machines || []) : (card.machines || [])).forEach(function (machine) {
