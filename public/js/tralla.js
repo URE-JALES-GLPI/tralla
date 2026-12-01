@@ -2382,7 +2382,93 @@
             }).join('') + '</div></details>';
     }
 
+    function currentCrm(card) {
+        return String(((card && card.pause_codes) || {}).crm_code || '').trim();
+    }
+
+    /** Opções "Manter" e "Mudar" para o card que já tem CRM. */
+    function crmChoiceHtml(uid, crm) {
+        return '<div class="tralla-priority-options" data-crm-choice role="radiogroup" aria-label="CRM">'
+            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="keep">'
+            + '<span class="tralla-priority-text"><strong>Manter o CRM atual</strong><small>' + esc(crm) + '</small></span></label>'
+            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="change">'
+            + '<span class="tralla-priority-text"><strong>Mudar o CRM</strong><small>O atual fica registrado no histórico</small></span></label>'
+            + '</div>';
+    }
+
+    /** Card que já tem CRM: pergunta se mantém ou muda. Devolve o código escolhido ou null (cancelou). */
+    function crmDialog(card, title) {
+        var crm = currentCrm(card);
+        return new Promise(function (resolve) {
+            var uid = 'tralla-crm-' + Date.now();
+            var previousFocus = document.activeElement;
+            var layer = document.createElement('div');
+            layer.className = 'tralla-dialog-layer';
+            layer.innerHTML = '<div class="tralla-dialog-backdrop" data-dialog-cancel></div>'
+                + '<div class="tralla-modal tralla-dialog tralla-dialog-primary tralla-confirm-dialog tralla-priority-dialog" role="dialog" aria-modal="true"'
+                + ' aria-labelledby="' + uid + '-title">'
+                + '<div class="tralla-dialog-head">'
+                + '<span class="tralla-dialog-icon" aria-hidden="true"><i class="ti ti-id"></i></span>'
+                + '<div class="tralla-dialog-copy">'
+                + '<span class="tralla-confirm-eyebrow">' + esc(title) + '</span>'
+                + '<h2 class="tralla-dialog-title" id="' + uid + '-title">Este card já tem CRM</h2>'
+                + '<p class="tralla-dialog-message">Quer manter o CRM atual ou mudar?</p>'
+                + '</div></div>'
+                + crmChoiceHtml(uid, crm)
+                + '<label class="tralla-field" style="display:none" data-crm-new><span>Novo Código CRM <strong aria-hidden="true">*</strong></span>'
+                + '<input type="text" maxlength="100"></label>'
+                + '<div class="tralla-dialog-actions">'
+                + '<button type="button" class="tralla-btn tralla-btn-ghost" data-dialog-cancel>Cancelar</button>'
+                + '<button type="button" class="tralla-btn tralla-btn-primary" data-dialog-confirm disabled>Continuar</button>'
+                + '</div></div>';
+            document.body.appendChild(layer);
+            document.body.classList.add('tralla-dialog-open');
+            var inputEl = layer.querySelector('[data-crm-new] input');
+            var confirmEl = layer.querySelector('[data-dialog-confirm]');
+            var finished = false;
+            function choice() {
+                var checked = layer.querySelector('[data-crm-choice] input:checked');
+                return checked ? checked.value : '';
+            }
+            function code() { return choice() === 'keep' ? crm : (choice() === 'change' ? inputEl.value.trim() : ''); }
+            function ready() { confirmEl.disabled = !code(); }
+            function finish(value) {
+                if (finished) { return; }
+                finished = true;
+                document.removeEventListener('keydown', onKeydown, true);
+                layer.remove();
+                if (!document.querySelector('.tralla-dialog-layer')) {
+                    document.body.classList.remove('tralla-dialog-open');
+                }
+                if (previousFocus && document.contains(previousFocus)) { previousFocus.focus(); }
+                resolve(value);
+            }
+            function onKeydown(event) {
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); }
+                if (event.key === 'Enter' && event.target === inputEl && code()) { event.preventDefault(); finish(code()); }
+            }
+            layer.querySelectorAll('[data-crm-choice] input').forEach(function (radio) {
+                radio.addEventListener('change', function () {
+                    layer.querySelector('[data-crm-new]').style.display = choice() === 'change' ? 'block' : 'none';
+                    if (choice() === 'change') { inputEl.focus(); }
+                    ready();
+                });
+            });
+            inputEl.addEventListener('input', ready);
+            confirmEl.addEventListener('click', function () { if (code()) { finish(code()); } });
+            layer.querySelectorAll('[data-dialog-cancel]').forEach(function (el) {
+                el.addEventListener('click', function () { finish(null); });
+            });
+            document.addEventListener('keydown', onKeydown, true);
+            window.setTimeout(function () {
+                var first = layer.querySelector('[data-crm-choice] input');
+                if (first) { first.focus(); }
+            }, 30);
+        });
+    }
+
     function priorityDialog(card) {
+        var savedCrm = currentCrm(card);
         var list = Array.isArray(labels.priorities) ? labels.priorities : [];
         return new Promise(function (resolve) {
             var uid = 'tralla-priority-' + Date.now();
@@ -2401,7 +2487,7 @@
                 + '</div></div>'
                 + (card ? '<div class="tralla-confirm-card"><span>Card</span><strong><span class="tralla-confirm-code">'
                     + esc(displayCardCode(card.code, card.id)) + '</span> ' + esc(card.name) + '</strong></div>' : '')
-                + '<div class="tralla-priority-options" role="radiogroup" aria-label="Prioridade">'
+                + '<div class="tralla-priority-options" data-priority-choice role="radiogroup" aria-label="Prioridade">'
                 + list.map(function (item) {
                     return '<label class="tralla-priority-option is-' + attr(String(item.key).toLowerCase()) + '">'
                         + '<input type="radio" name="' + uid + '-priority" value="' + attr(item.key) + '">'
@@ -2418,7 +2504,8 @@
                         + '<small>Marque para liberar sem informar o CRM</small></span></label>'
                     : '')
                 + backupChecklist(card)
-                + '<label class="tralla-field" style="display:block;margin:16px 0 0" data-approval-code-field>'
+                + (savedCrm ? crmChoiceHtml(uid, savedCrm) : '')
+                + '<label class="tralla-field" style="display:' + (savedCrm ? 'none' : 'block') + ';margin:16px 0 0" data-approval-code-field>'
                 + '<span>CRM <strong aria-hidden="true" data-approval-code-required>*</strong></span>'
                 + '<input type="text" data-approval-code maxlength="255" required placeholder="Informe o CRM para liberar"></label>'
                 + '<div class="tralla-dialog-actions">'
@@ -2434,7 +2521,7 @@
             var finished = false;
             function crmOptional() { return !!(seintecEl && seintecEl.checked); }
             function selected() {
-                var checked = layer.querySelector('input[type="radio"]:checked');
+                var checked = layer.querySelector('[data-priority-choice] input:checked');
                 return checked ? checked.value : '';
             }
             function finish(value) {
@@ -2451,7 +2538,15 @@
             function onKeydown(event) {
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); }
             }
-            function ready() { confirmEl.disabled = !selected() || (!crmOptional() && !crmEl.value.trim()); }
+            function crmChoice() {
+                var checked = layer.querySelector('[data-crm-choice] input:checked');
+                return checked ? checked.value : '';
+            }
+            function crmValue() { return crmChoice() === 'keep' ? savedCrm : crmEl.value.trim(); }
+            function ready() {
+                // Com CRM gravado é preciso escolher, para a liberação da Seintec não apagar sem querer.
+                confirmEl.disabled = !selected() || (savedCrm !== '' && !crmChoice()) || (!crmOptional() && !crmValue());
+            }
             if (seintecEl) {
                 seintecEl.addEventListener('change', function () {
                     var optional = crmOptional();
@@ -2462,14 +2557,20 @@
                 });
             }
             layer.querySelectorAll('input[type="radio"]').forEach(function (radio) {
-                radio.addEventListener('change', ready);
+                radio.addEventListener('change', function () {
+                    if (savedCrm) {
+                        layer.querySelector('[data-approval-code-field]').style.display = crmChoice() === 'change' ? 'block' : 'none';
+                        if (radio.value === 'change') { crmEl.focus(); }
+                    }
+                    ready();
+                });
             });
             crmEl.addEventListener('input', ready);
             confirmEl.addEventListener('click', function () {
                 if (confirmEl.disabled) { return; }
                 var backupBoxes = layer.querySelectorAll('[data-release-backup]');
                 finish({
-                    priority: selected(), code: crmEl.value.trim(), seintec: crmOptional(),
+                    priority: selected(), code: crmValue(), seintec: crmOptional(),
                     backup_ids: backupBoxes.length ? Array.prototype.filter.call(backupBoxes, function (box) { return box.checked; })
                         .map(function (box) { return Number(box.value); }) : null
                 });
@@ -4993,7 +5094,8 @@
                     chosenBackup = releaseChoice.backup_ids;
                 } else if (kind === 'pause' || kind === 'resume' || kind === 'transfer' || kind === 'takeover') {
                     var approvalCodeLabel = kind === 'pause' ? 'Chamado Externo' : 'Código CRM';
-                    chosenCode = await promptDialog({
+                    var savedCode = kind === 'pause' ? '' : currentCrm(activeCard);
+                    chosenCode = savedCode ? await crmDialog(activeCard, approveConfig.title) : await promptDialog({
                         title: approveConfig.title,
                         message: 'Informe ' + approvalCodeLabel + ' para concluir a aprovação.',
                         label: approvalCodeLabel,
@@ -5003,7 +5105,7 @@
                     });
                     if (!chosenCode) { return; }
                     chosenCode = String(chosenCode).trim();
-                    if (!/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u.test(chosenCode) || chosenCode.length > 100) {
+                    if (chosenCode !== savedCode && (!/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u.test(chosenCode) || chosenCode.length > 100)) {
                         toast('Informe um código válido com letras e números (até 100 caracteres).', 'error');
                         return;
                     }

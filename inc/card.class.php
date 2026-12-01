@@ -300,6 +300,18 @@ class PluginTrallaCard extends CommonDBTM
         return $codes;
     }
 
+    private static function currentCrm(array $card): string
+    {
+        return (string) (self::codesForCard((int) $card['id'], (string) ($card['edit_payload'] ?? ''))['crm_code'] ?? '');
+    }
+
+    /** Trecho do histórico: diz se o código foi mantido ou qual era o anterior. */
+    private static function codeNote(string $old, string $new): string
+    {
+        if ($old === '') { return ''; }
+        return $old === $new ? ' (mantido)' : ' (antes: ' . $old . ')';
+    }
+
     private static function codesForCard(int $id, string $parentPayload): array
     {
         global $DB;
@@ -3365,6 +3377,7 @@ class PluginTrallaCard extends CommonDBTM
             throw new RuntimeException('Escolha a prioridade (P1 a P4) para liberar o card.');
         }
         $crm = trim(strip_tags($crm));
+        $oldCrm = '';
         if ($approve && mb_strlen($crm) > 255) {
             throw new RuntimeException('Informe o CRM (até 255 caracteres) para liberar o card.');
         }
@@ -3416,6 +3429,7 @@ class PluginTrallaCard extends CommonDBTM
             if ($approve) {
                 $parentPayload = json_decode((string) ($parent['edit_payload'] ?? ''), true);
                 $parentPayload = is_array($parentPayload) ? $parentPayload : [];
+                $oldCrm = self::currentCrm($parent);
                 $parentPayload['crm_code'] = $crm;
                 $DB->update('glpi_plugin_tralla_cards', [
                     'edit_payload' => json_encode($parentPayload, JSON_UNESCAPED_UNICODE),
@@ -3465,6 +3479,7 @@ class PluginTrallaCard extends CommonDBTM
             $message = $approve
                 ? $what . ' liberado com prioridade ' . (tralla_priorities()[$priority]['label'] ?? $priority)
                     . ($seintec ? '. Seintec/Estagiário' . ($crm !== '' ? ', CRM: ' . $crm : ' (sem CRM)') : '. CRM: ' . $crm)
+                    . self::codeNote($oldCrm, $crm)
                     . '; já pode ser assumido por um técnico.' . $backupNote
                 : 'Liberação recusada.' . ($reason !== '' ? ' Motivo: ' . $reason : '');
             PluginTrallaHistory::log($parentId, $userId, $approve ? 'call_released' : 'call_release_rejected', $message);
@@ -3651,6 +3666,7 @@ class PluginTrallaCard extends CommonDBTM
             }
             $payload = json_decode((string) ($card['edit_payload'] ?? ''), true);
             $payload = is_array($payload) ? $payload : [];
+            $oldCodes = self::codesForCard($id, (string) ($card['edit_payload'] ?? ''));
             $payload['crm_code'] = $crmCode;
             $payload['external_ticket_code'] = $externalCode;
             $DB->update('glpi_plugin_tralla_cards', [
@@ -3658,8 +3674,9 @@ class PluginTrallaCard extends CommonDBTM
                 'date_mod' => tralla_now(),
             ], ['id' => $id]);
             PluginTrallaHistory::log($id, $userId, 'pause_codes_updated',
-                'Códigos atualizados. CRM: ' . ($crmCode ?: 'não informado')
-                . '; Chamado Externo: ' . ($externalCode ?: 'não informado') . '.');
+                'Códigos atualizados. CRM: ' . ($crmCode ?: 'não informado') . self::codeNote((string) ($oldCodes['crm_code'] ?? ''), $crmCode)
+                . '; Chamado Externo: ' . ($externalCode ?: 'não informado')
+                . self::codeNote((string) ($oldCodes['external_ticket_code'] ?? ''), $externalCode) . '.');
             $DB->commit();
         } catch (Throwable $e) {
             $DB->rollBack();
@@ -3901,7 +3918,9 @@ class PluginTrallaCard extends CommonDBTM
         }
         $reason = trim(strip_tags($reason));
         $code = trim($code);
-        if ($approve && (mb_strlen($code) > 100 || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u', $code))) {
+        $oldCrm = self::currentCrm($parent);
+        // Manter o código atual é sempre aceito, mesmo fora do padrão.
+        if ($approve && ($code === '' || $code !== trim($oldCrm)) && (mb_strlen($code) > 100 || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u', $code))) {
             throw new RuntimeException('Informe um Código CRM válido (letras e números, até 100 caracteres).');
         }
         $payload = json_decode((string) ($approval['edit_payload'] ?? ''), true);
@@ -3944,6 +3963,7 @@ class PluginTrallaCard extends CommonDBTM
             if ($approve) {
                 $parentPayload = json_decode((string) ($parent['edit_payload'] ?? ''), true);
                 $parentPayload = is_array($parentPayload) ? $parentPayload : [];
+                $oldCrm = self::currentCrm($parent);
                 $parentPayload['crm_code'] = $code;
                 $fields['edit_payload'] = json_encode($parentPayload, JSON_UNESCAPED_UNICODE);
             }
@@ -3962,7 +3982,7 @@ class PluginTrallaCard extends CommonDBTM
                 $message = ($toPending
                     ? 'Card devolvido a Pendente, sem técnico'
                     : 'Card transferido de ' . ($from !== '' ? $from : 'sem técnico') . ' para ' . tralla_user_name($targetUserId))
-                    . '. Código CRM: ' . $code . '.';
+                    . '. Código CRM: ' . $code . self::codeNote($oldCrm, $code) . '.';
             } else {
                 $message = 'Transferência recusada; o card continua com ' . ($from !== '' ? $from : 'o técnico atual') . '.'
                     . ($reason !== '' ? ' Motivo: ' . $reason : '');
@@ -4112,7 +4132,8 @@ class PluginTrallaCard extends CommonDBTM
         }
         $reason = trim(strip_tags($reason));
         $code = trim($code);
-        if ($approve && (mb_strlen($code) > 100 || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u', $code))) {
+        $oldCode = $kind === 'resume' ? self::currentCrm($parent) : '';
+        if ($approve && ($code === '' || $code !== trim($oldCode)) && (mb_strlen($code) > 100 || !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u', $code))) {
             throw new RuntimeException($kind === 'pause'
                 ? 'Informe um Chamado Externo válido (letras e números, até 100 caracteres).'
                 : 'Informe um Código CRM válido (letras e números, até 100 caracteres).');
@@ -4180,6 +4201,7 @@ class PluginTrallaCard extends CommonDBTM
             if ($approve) {
                 $parentPayload = json_decode((string) ($parent['edit_payload'] ?? ''), true);
                 $parentPayload = is_array($parentPayload) ? $parentPayload : [];
+                $oldCode = (string) (self::codesForCard($parentId, (string) ($parent['edit_payload'] ?? ''))[$kind === 'pause' ? 'external_ticket_code' : 'crm_code'] ?? '');
                 $parentPayload[$kind === 'pause' ? 'external_ticket_code' : 'crm_code'] = $code;
                 $DB->update('glpi_plugin_tralla_cards', [
                     'edit_payload' => json_encode($parentPayload, JSON_UNESCAPED_UNICODE),
@@ -4198,11 +4220,11 @@ class PluginTrallaCard extends CommonDBTM
 
             if ($kind === 'pause') {
                 $message = $approve
-                    ? 'Card pausado. Chamado Externo: ' . $code . '; prazos de SLA, lembretes e ações suspensos.' . ($requestReason !== '' ? ' Motivo: ' . $requestReason : '')
+                    ? 'Card pausado. Chamado Externo: ' . $code . self::codeNote($oldCode, $code) . '; prazos de SLA, lembretes e ações suspensos.' . ($requestReason !== '' ? ' Motivo: ' . $requestReason : '')
                     : 'Pausa recusada.' . ($reason !== '' ? ' Motivo: ' . $reason : '');
             } else {
                 $message = $approve
-                    ? 'Card despausado após ' . tralla_duration_label((int) ($pausedFor ?? 0)) . ' pausado. Código CRM: ' . $code . '. Card devolvido a Pendente sem técnico; novo ciclo de SLA iniciado.'
+                    ? 'Card despausado após ' . tralla_duration_label((int) ($pausedFor ?? 0)) . ' pausado. Código CRM: ' . $code . self::codeNote($oldCode, $code) . '. Card devolvido a Pendente sem técnico; novo ciclo de SLA iniciado.'
                     : 'Despausa recusada; o card continua pausado.' . ($reason !== '' ? ' Motivo: ' . $reason : '');
             }
             PluginTrallaHistory::log($parentId, $userId, $kind . ($approve ? '_approved' : '_rejected'), $message);
