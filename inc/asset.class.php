@@ -788,6 +788,48 @@ class PluginTrallaAsset
         }
     }
 
+    /** Modelo do Tralla com o mesmo nome do modelo do ativo; cria se não existir (fica para todas as escolas). */
+    public static function modelFor(string $itemtype, int $itemsId, string $fallback, int $userId): int
+    {
+        global $DB;
+        $name = tralla_normalize_label((string) (self::describe($itemtype, $itemsId)['model'] ?? ''));
+        $name = $name !== '' ? $name : (tralla_normalize_label($fallback) ?: 'Sem modelo');
+        foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => 'glpi_plugin_tralla_machine_models',
+            'WHERE' => ['is_archived' => 0], 'ORDER' => 'id ASC']) as $model) {
+            if (mb_strtolower(trim((string) $model['name'])) === mb_strtolower($name)) {
+                return (int) $model['id'];
+            }
+        }
+        $now = tralla_now();
+        $DB->insert('glpi_plugin_tralla_machine_models', ['name' => $name, 'entities_id' => 0, 'is_recursive' => 1, 'comment' => '',
+            'is_archived' => 0, 'users_id' => $userId, 'date_creation' => $now, 'date_mod' => $now]);
+        return (int) $DB->insertId();
+    }
+
+    /** O ativo ainda está em algum card de manutenção não concluído? */
+    public static function hasOpenCard(string $itemtype, int $itemsId): bool
+    {
+        global $DB;
+        if (!self::canLink()) {
+            return true;
+        }
+        $row = $DB->request([
+            'SELECT'     => ['c.id'],
+            'FROM'       => 'glpi_plugin_tralla_machines AS m',
+            'INNER JOIN' => ['glpi_plugin_tralla_cards AS c' => ['ON' => ['m' => 'plugin_tralla_cards_id', 'c' => 'id']]],
+            'WHERE'      => ['m.asset_itemtype' => $itemtype, 'm.inventory_items_id' => $itemsId, 'c.stage' => 1, 'c.is_deleted' => 0,
+                'NOT' => ['c.status' => ['done', 'deleted']]],
+            'LIMIT'      => 1,
+        ])->current();
+        return is_array($row);
+    }
+
+    public static function cardCode(int $cardId): string
+    {
+        $card = PluginTrallaCard::getCard($cardId);
+        return $card === null ? '' : tralla_display_code($card, PluginTrallaCard::getBoardType((int) $card['plugin_tralla_boards_id']));
+    }
+
     /** Status atual no GLPI/Inventário e pedido da escola esperando aprovação (null se não se aplica). */
     public static function inventoryInfo(string $itemtype, int $itemsId): ?array
     {

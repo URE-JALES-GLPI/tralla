@@ -1237,6 +1237,98 @@ class PluginTrallaCard extends CommonDBTM
     }
 
     /**
+     * Card de manutenção de uma transferência aprovada na página das escolas (plugin Inventário de
+     * Ativos, que já conferiu a permissão de $userId). Pode rodar na tarefa automática, sem sessão.
+     * Nasce como qualquer outro: em Pendente, bloqueado, aguardando Liberação e prioridade.
+     *
+     * @param array<int, array{itemtype:string,id:int,name:string,serial:string,category:string}> $assets
+     */
+    public static function createFromSchool(int $boardId, int $entityId, array $assets, string $description, int $userId): int
+    {
+        global $DB;
+
+        if (self::getBoardType($boardId) !== 'maintenance' || $userId <= 0 || $assets === []) {
+            throw new RuntimeException('Escolha um quadro de manutenção do Tralla para receber as transferências.');
+        }
+        if (!PluginTrallaAsset::canLink()) {
+            throw new RuntimeException('O Tralla precisa ser atualizado (Configurar > Plugins > Atualizar).');
+        }
+        $entity = $DB->request(['SELECT' => ['id', 'name'], 'FROM' => 'glpi_entities', 'WHERE' => ['id' => $entityId], 'LIMIT' => 1])->current();
+        $list = PluginTrallaBoard::findListByCategory($boardId, 'maintenance_pending');
+        $approvalList = PluginTrallaBoard::findListByCategory($boardId, 'maintenance_approval');
+        if (!is_array($entity) || $list === null || $approvalList === null) {
+            throw new RuntimeException('O quadro do Tralla precisa das listas "Manutenção Pendente" e "Manutenção Aprovação".');
+        }
+        $now = tralla_now();
+        $DB->beginTransaction();
+        try {
+            // Serializa a numeração visual do quadro.
+            $DB->doQuery(sprintf('SELECT `id` FROM `glpi_plugin_tralla_boards` WHERE `id` = %d FOR UPDATE', $boardId));
+            $number = $DB->request(['SELECT' => ['MAX' => 'code_number AS max_number'], 'FROM' => 'glpi_plugin_tralla_cards',
+                'WHERE' => ['plugin_tralla_boards_id' => $boardId]])->current();
+            $DB->insert('glpi_plugin_tralla_cards', [
+                'plugin_tralla_boards_id' => $boardId,
+                'plugin_tralla_lists_id'  => (int) $list['id'],
+                'entities_id'             => $entityId,
+                'name'                    => tralla_normalize_label((string) $entity['name']),
+                'description'             => trim(strip_tags($description)),
+                'call_category'           => '',
+                'call_subcategory'        => '',
+                'rank'                    => self::nextRankForList((int) $list['id']),
+                'users_id'                => $userId,
+                'technician_id'           => 0,
+                'stage'                   => 1,
+                'parent_cards_id'         => 0,
+                'approval_cards_id'       => 0,
+                'family_cards_id'         => 0,
+                'code_root_cards_id'      => 0,
+                'family_seq'              => 1,
+                'split_from_cards_id'     => 0,
+                'status'                  => 'pending',
+                'workflow_type'           => 'maintenance',
+                'is_draft'                => 0,
+                'is_locked'               => 1,
+                'priority'                => '',
+                'is_archived'             => 0,
+                'source'                  => 'manual',
+                'machines_total'          => count($assets),
+                'date_creation'           => $now,
+                'date_mod'                => $now,
+            ]);
+            $cardId = (int) $DB->insertId();
+            $DB->update('glpi_plugin_tralla_cards', [
+                'family_cards_id' => $cardId, 'code_root_cards_id' => $cardId, 'family_seq' => 1,
+                'code_number' => (int) ($number['max_number'] ?? 0) + 1,
+            ], ['id' => $cardId]);
+            $machines = [];
+            $rank = 1024.0;
+            foreach ($assets as $asset) {
+                $machines[PluginTrallaMachine::insertForCard($cardId, [
+                    'model_id' => PluginTrallaAsset::modelFor((string) $asset['itemtype'], (int) $asset['id'], (string) $asset['category'], $userId),
+                    'label' => '', 'serial' => (string) $asset['serial'],
+                    'asset_itemtype' => (string) $asset['itemtype'], 'inventory_items_id' => (int) $asset['id'],
+                ], $rank)] = $asset;
+                $rank += 1024.0;
+            }
+            $approvalId = self::createCallReleaseApproval($cardId, $boardId, $approvalList, $userId, $now);
+            $DB->update('glpi_plugin_tralla_cards', ['approval_cards_id' => $approvalId], ['id' => $cardId]);
+            PluginTrallaHistory::log($cardId, $userId, 'call_release_requested',
+                'Card criado bloqueado; aguardando aprovação e definição de prioridade.');
+            PluginTrallaHistory::log($cardId, $userId, 'card_created',
+                'Card de manutenção criado pela transferência da escola com ' . count($assets) . ' máquina(s).');
+            foreach ($machines as $machineId => $asset) {
+                PluginTrallaAsset::announce((int) $machineId, $cardId, (string) $asset['itemtype'], (int) $asset['id'], $userId);
+            }
+            $DB->commit();
+        } catch (Throwable $e) {
+            $DB->rollBack();
+            throw $e;
+        }
+
+        return $cardId;
+    }
+
+    /**
      * Converte as linhas do formulário (modelo + quantidade) em máquinas.
      *
      * @return array<int, array{model_id:int,label:string,serial:string}>
