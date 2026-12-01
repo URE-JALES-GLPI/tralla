@@ -824,6 +824,24 @@ class PluginTrallaAsset
         return is_array($row);
     }
 
+    /** O card do ativo está na lista de Retirada? (a escola é avisada pelo Inventário de Ativos) */
+    public static function isReadyForWithdrawal(string $itemtype, int $itemsId): bool
+    {
+        global $DB;
+        if (!self::canLink()) {
+            return false;
+        }
+        $row = $DB->request([
+            'SELECT'     => ['c.id'],
+            'FROM'       => 'glpi_plugin_tralla_machines AS m',
+            'INNER JOIN' => ['glpi_plugin_tralla_cards AS c' => ['ON' => ['m' => 'plugin_tralla_cards_id', 'c' => 'id']]],
+            'WHERE'      => ['m.asset_itemtype' => $itemtype, 'm.inventory_items_id' => $itemsId, 'c.stage' => 1, 'c.is_deleted' => 0,
+                'c.is_archived' => 0, 'c.status' => 'withdrawal'],
+            'LIMIT'      => 1,
+        ])->current();
+        return is_array($row);
+    }
+
     public static function cardCode(int $cardId): string
     {
         $card = PluginTrallaCard::getCard($cardId);
