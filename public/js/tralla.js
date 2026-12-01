@@ -2387,11 +2387,14 @@
     }
 
     /** Opções "Manter" e "Mudar" para o card que já tem CRM. */
-    function crmChoiceHtml(uid, crm) {
-        return '<div class="tralla-priority-options" data-crm-choice role="radiogroup" aria-label="CRM">'
-            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="keep">'
+    function crmChoiceHtml(uid, crm, icons) {
+        function tag(icon) {
+            return icons ? '<span class="tralla-priority-tag" aria-hidden="true"><i class="ti ' + icon + '"></i></span>' : '';
+        }
+        return '<div class="tralla-priority-options" data-crm-choice style="margin-bottom:24px" role="radiogroup" aria-label="CRM">'
+            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="keep">' + tag('ti-check')
             + '<span class="tralla-priority-text"><strong>Manter o CRM atual</strong><small>' + esc(crm) + '</small></span></label>'
-            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="change">'
+            + '<label class="tralla-priority-option"><input type="radio" name="' + uid + '-crm" value="change">' + tag('ti-pencil')
             + '<span class="tralla-priority-text"><strong>Mudar o CRM</strong><small>O atual fica registrado no histórico</small></span></label>'
             + '</div>';
     }
@@ -2405,7 +2408,7 @@
             var layer = document.createElement('div');
             layer.className = 'tralla-dialog-layer';
             layer.innerHTML = '<div class="tralla-dialog-backdrop" data-dialog-cancel></div>'
-                + '<div class="tralla-modal tralla-dialog tralla-dialog-primary tralla-confirm-dialog tralla-priority-dialog" role="dialog" aria-modal="true"'
+                + '<div class="tralla-modal tralla-dialog tralla-dialog-primary tralla-confirm-dialog tralla-priority-dialog tralla-transfer-dialog" role="dialog" aria-modal="true"'
                 + ' aria-labelledby="' + uid + '-title">'
                 + '<div class="tralla-dialog-head">'
                 + '<span class="tralla-dialog-icon" aria-hidden="true"><i class="ti ti-id"></i></span>'
@@ -2414,7 +2417,9 @@
                 + '<h2 class="tralla-dialog-title" id="' + uid + '-title">Este card já tem CRM</h2>'
                 + '<p class="tralla-dialog-message">Quer manter o CRM atual ou mudar?</p>'
                 + '</div></div>'
-                + crmChoiceHtml(uid, crm)
+                + '<div class="tralla-confirm-card"><span>Card</span><strong><span class="tralla-confirm-code">'
+                + esc(displayCardCode(card.code, card.id)) + '</span> ' + esc(card.name) + '</strong></div>'
+                + crmChoiceHtml(uid, crm, true)
                 + '<label class="tralla-field" style="display:none" data-crm-new><span>Novo Código CRM <strong aria-hidden="true">*</strong></span>'
                 + '<input type="text" maxlength="100"></label>'
                 + '<div class="tralla-dialog-actions">'
@@ -2450,6 +2455,7 @@
             layer.querySelectorAll('[data-crm-choice] input').forEach(function (radio) {
                 radio.addEventListener('change', function () {
                     layer.querySelector('[data-crm-new]').style.display = choice() === 'change' ? 'block' : 'none';
+                    layer.querySelector('[data-crm-choice]').style.marginBottom = choice() === 'change' ? '18px' : '24px';
                     if (choice() === 'change') { inputEl.focus(); }
                     ready();
                 });
@@ -2560,6 +2566,7 @@
                 radio.addEventListener('change', function () {
                     if (savedCrm) {
                         layer.querySelector('[data-approval-code-field]').style.display = crmChoice() === 'change' ? 'block' : 'none';
+                        layer.querySelector('[data-crm-choice]').style.marginBottom = crmChoice() === 'change' ? '0' : '24px';
                         if (radio.value === 'change') { crmEl.focus(); }
                     }
                     ready();
