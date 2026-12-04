@@ -651,7 +651,7 @@
                         + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></div>';
                 }).join('') + '</div>'
                 + '<div class="tralla-user-profile-prio" data-user-prio hidden><h3>Chamados por prioridade</h3><div class="tralla-user-profile-prio-grid">'
-                + ['P1', 'P2', 'P3', 'P4'].map(function (priority) {
+                + ['P1', 'P2', 'P3', 'P4', 'P5'].map(function (priority) {
                     return '<div><span class="tralla-card-badge tralla-priority-badge is-' + priority.toLowerCase() + '">' + priority + '</span>'
                         + '<strong>' + Number((user.priorities || {})[priority] || 0) + '</strong></div>';
                 }).join('') + '</div></div></section>';
@@ -2473,9 +2473,16 @@
         });
     }
 
+    /** Prioridades que podem ser escolhidas agora (a P5 só no período de inventário). */
+    function selectablePriorities() {
+        return (Array.isArray(labels.priorities) ? labels.priorities : []).filter(function (item) {
+            return item.selectable !== false;
+        });
+    }
+
     function priorityDialog(card) {
         var savedCrm = currentCrm(card);
-        var list = Array.isArray(labels.priorities) ? labels.priorities : [];
+        var list = selectablePriorities();
         return new Promise(function (resolve) {
             var uid = 'tralla-priority-' + Date.now();
             var previousFocus = document.activeElement;
@@ -2659,7 +2666,7 @@
     }
 
     function changePriorityDialog(card) {
-        var list = Array.isArray(labels.priorities) ? labels.priorities : [];
+        var list = selectablePriorities();
         var start = card && card.sla && card.sla.start ? formatDate(card.sla.start) : '';
         return new Promise(function (resolve) {
             var uid = 'tralla-change-priority-' + Date.now();
@@ -3421,7 +3428,7 @@
                 + '<i class="ti ti-lock-open"></i>'
                 + '<div class="tralla-approval-content"><strong>Aguardando prioridade e liberação</strong>'
                 + parentLine
-                + '<small>Defina a prioridade (P1 a P4). Ao liberar, o card fica disponível para o técnico clicar em Pegar e os prazos de SLA começam a contar.</small></div>'
+                + '<small>Defina a prioridade (P1 a P5). Ao liberar, o card fica disponível para o técnico clicar em Pegar e os prazos de SLA começam a contar.</small></div>'
                 + openParent
                 + '</div>';
         }
@@ -6537,7 +6544,7 @@
             + (isMaintenance ? '<p class="tralla-create-approval-note" data-approval-note>'
                 + '<i class="ti ti-info-circle" aria-hidden="true"></i>'
                 + '<span>O card será criado <b>bloqueado</b> em Manutenção Pendente e enviado para <b>Manutenção Aprovação</b>, '
-                + 'onde o aprovador define a prioridade (P1 a P4) e os prazos de SLA.</span></p>' : '')
+                + 'onde o aprovador define a prioridade (P1 a P5) e os prazos de SLA.</span></p>' : '')
             + '</div>'
             + '<div class="tralla-modal-actions">'
             + '<button type="button" class="tralla-btn tralla-btn-ghost" data-tralla-close>Cancelar</button>'

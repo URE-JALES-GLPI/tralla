@@ -903,7 +903,27 @@ if (!function_exists('tralla_priorities')) {
                 'first' => ['h' => 8],   'palliative' => ['bd' => 2],   'definitive' => ['bd' => 4]],
             'P4' => ['label' => 'P4 · Mínima',    'name' => 'Mínima',     'color' => '#5f6368',
                 'first' => ['bd' => 5],  'palliative' => ['bd' => 15],  'definitive' => ['bd' => 15]],
+            // Inventário: só pode ser escolhida no período abaixo, e todos os prazos vencem
+            // na mesma data, qualquer que seja o dia da liberação.
+            'P5' => ['label' => 'P5 · Inventário', 'name' => 'Inventário', 'color' => '#1a4fa0',
+                'from' => '2026-12-01 00:00:00', 'until' => '2027-02-28 23:59:59',
+                'first' => ['until' => '2027-02-28 23:59:59'], 'palliative' => ['until' => '2027-02-28 23:59:59'],
+                'definitive' => ['until' => '2027-02-28 23:59:59']],
         ];
+    }
+}
+
+if (!function_exists('tralla_priority_selectable')) {
+    /** A prioridade pode ser escolhida agora (a P5 só no período de inventário). */
+    function tralla_priority_selectable(string $priority, ?string $now = null): bool
+    {
+        $spec = tralla_priorities()[$priority] ?? null;
+        if ($spec === null) {
+            return false;
+        }
+        $time = strtotime($now ?? tralla_now());
+        return (!isset($spec['from']) || $time >= strtotime($spec['from']))
+            && (!isset($spec['until']) || $time <= strtotime($spec['until']));
     }
 }
 
@@ -1009,15 +1029,19 @@ if (!function_exists('tralla_whatsapp_send')) {
 }
 
 if (!function_exists('tralla_valid_priority')) {
+    /** Prioridade que pode ser escolhida agora. */
     function tralla_valid_priority(string $priority): bool
     {
-        return array_key_exists($priority, tralla_priorities());
+        return tralla_priority_selectable($priority);
     }
 }
 
 if (!function_exists('tralla_sla_span_label')) {
     function tralla_sla_span_label(array $span): string
     {
+        if (isset($span['until'])) {
+            return 'até ' . date('d/m/Y', (int) strtotime((string) $span['until']));
+        }
         if (isset($span['h'])) {
             $hours = (float) $span['h'];
             if ($hours < 1) {
@@ -1036,6 +1060,9 @@ if (!function_exists('tralla_sla_deadline')) {
         $time = strtotime($start);
         if ($time === false) {
             return '';
+        }
+        if (isset($span['until'])) {
+            return date('Y-m-d H:i:s', (int) strtotime((string) $span['until']));
         }
         if (isset($span['h'])) {
             return date('Y-m-d H:i:s', $time + (int) round((float) $span['h'] * 3600));
@@ -1146,6 +1173,7 @@ if (!function_exists('tralla_priority_choices_for_js')) {
                 'first'      => tralla_sla_span_label($spec['first']),
                 'palliative' => tralla_sla_span_label($spec['palliative']),
                 'definitive' => tralla_sla_span_label($spec['definitive']),
+                'selectable' => tralla_priority_selectable($key),
             ];
         }
         return $out;

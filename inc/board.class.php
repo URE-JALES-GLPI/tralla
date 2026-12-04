@@ -559,7 +559,7 @@ class PluginTrallaBoard extends CommonDBTM
              FROM `glpi_plugin_tralla_cards` AS c
              WHERE c.`plugin_tralla_boards_id` IN ({$boards})
                AND c.`stage` = 1 AND c.`is_deleted` = 0 AND c.`is_draft` = 0
-               AND c.`priority` IN ('P1', 'P2', 'P3', 'P4')
+               AND c.`priority` IN ('P1', 'P2', 'P3', 'P4', 'P5')
                AND (
                    (c.`status` = 'pending' AND c.`is_archived` = 0
                     AND c.`technician_id` = 0 AND c.`users_id` IN ({$technicians}))

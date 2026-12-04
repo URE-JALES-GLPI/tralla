@@ -1423,6 +1423,9 @@ class PluginTrallaCard extends CommonDBTM
 
         $priorities = [];
         foreach (tralla_priorities() as $key => $spec) {
+            if (!tralla_priority_selectable($key)) {
+                continue;
+            }
             $priorities[] = [
                 'key'        => $key,
                 'label'      => $spec['label'],
@@ -1478,7 +1481,7 @@ class PluginTrallaCard extends CommonDBTM
 
         $priority = strtoupper(trim((string) ($data['priority'] ?? '')));
         if (!tralla_valid_priority($priority)) {
-            throw new RuntimeException('Selecione a prioridade do atendimento (P1 a P4).');
+            throw new RuntimeException('Selecione a prioridade do atendimento (P1 a P5).');
         }
         $callCategory = trim((string) ($data['call_category'] ?? ''));
         $callSubcategory = trim((string) ($data['call_subcategory'] ?? ''));
@@ -1963,7 +1966,7 @@ class PluginTrallaCard extends CommonDBTM
         $userId = $userId > 0 ? $userId : (int) Session::getLoginUserID();
         $priority = strtoupper(trim($priority));
         if (!tralla_valid_priority($priority)) {
-            throw new RuntimeException('Escolha a prioridade (P1 a P4).');
+            throw new RuntimeException('Escolha a prioridade (P1 a P5).');
         }
         $card = self::getCard($id);
         if ($card === null) {
@@ -3374,7 +3377,7 @@ class PluginTrallaCard extends CommonDBTM
         global $DB;
         $priority = strtoupper(trim($priority));
         if ($approve && !tralla_valid_priority($priority)) {
-            throw new RuntimeException('Escolha a prioridade (P1 a P4) para liberar o card.');
+            throw new RuntimeException('Escolha a prioridade (P1 a P5) para liberar o card.');
         }
         $crm = trim(strip_tags($crm));
         $oldCrm = '';

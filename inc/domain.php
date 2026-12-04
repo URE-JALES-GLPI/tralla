@@ -150,7 +150,7 @@ if (!function_exists('tralla_pending_reminder_minutes')) {
     /** Intervalo dos lembretes de card no Pendente, em minutos, por prioridade. */
     function tralla_pending_reminder_minutes(string $priority): int
     {
-        return ['P1' => 5, 'P2' => 10, 'P3' => 30, 'P4' => 60][$priority] ?? 0;
+        return ['P1' => 5, 'P2' => 10, 'P3' => 30, 'P4' => 60, 'P5' => 240][$priority] ?? 0;
     }
 }
 
