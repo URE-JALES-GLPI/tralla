@@ -484,6 +484,7 @@ class PluginTrallaBoard extends CommonDBTM
             $people[$i]['priorities'] = (int) $person['users_id'] > 0
                 ? self::getDashboardPriorityTotals([(int) $person['users_id']], $maintenanceBoardIds)
                 : array_fill_keys(array_keys(tralla_priorities()), 0);
+            $people[$i]['p5_calls'] = self::getP5Calls((int) $person['users_id'], $maintenanceBoardIds);
         }
 
         $stalled = self::getStalledHighPriority($technicianIds, $maintenanceBoardIds);
@@ -552,14 +553,56 @@ class PluginTrallaBoard extends CommonDBTM
             return $totals;
         }
 
-        $technicians = implode(',', array_map('intval', $technicianIds));
-        $boards = implode(',', array_map('intval', $boardIds));
         $rows = $DB->doQuery(
             "SELECT c.`priority`, COUNT(*) AS `total`
              FROM `glpi_plugin_tralla_cards` AS c
-             WHERE c.`plugin_tralla_boards_id` IN ({$boards})
+             WHERE c.`priority` IN ('P1', 'P2', 'P3', 'P4', 'P5')
+               AND " . self::dashboardCardCondition($technicianIds, $boardIds) . "
+             GROUP BY c.`priority`"
+        );
+        while ($row = $rows->fetch_assoc()) {
+            $totals[strtoupper((string) $row['priority'])] = (int) $row['total'];
+        }
+
+        return $totals;
+    }
+
+    /**
+     * Cards P5 (inventário) de um técnico, os mesmos contados no painel, para a mensagem do grupo.
+     * @return list<array{crm:string, school:string}>
+     */
+    public static function getP5Calls(int $usersId, array $boardIds): array
+    {
+        global $DB;
+
+        if ($usersId <= 0 || $boardIds === []) {
+            return [];
+        }
+        $rows = $DB->doQuery(
+            "SELECT c.`id`, c.`name`, c.`edit_payload`
+             FROM `glpi_plugin_tralla_cards` AS c
+             WHERE c.`priority` = 'P5'
+               AND " . self::dashboardCardCondition([$usersId], $boardIds) . "
+             ORDER BY c.`id`"
+        );
+        $calls = [];
+        while ($row = $rows->fetch_assoc()) {
+            // 'EE "Prof. Fulano"' vira 'Prof. Fulano'.
+            $school = trim(preg_replace('/^EE\s+/iu', '', trim((string) $row['name'])), " \t\"“”");
+            $calls[] = ['crm' => PluginTrallaCard::currentCrm($row), 'school' => $school];
+        }
+
+        return $calls;
+    }
+
+    /** Cards que contam para os técnicos no painel (pendente, em andamento, retirada, concluído e pausas aprovadas). */
+    private static function dashboardCardCondition(array $technicianIds, array $boardIds): string
+    {
+        $technicians = implode(',', array_map('intval', $technicianIds));
+        $boards = implode(',', array_map('intval', $boardIds));
+
+        return "c.`plugin_tralla_boards_id` IN ({$boards})
                AND c.`stage` = 1 AND c.`is_deleted` = 0 AND c.`is_draft` = 0
-               AND c.`priority` IN ('P1', 'P2', 'P3', 'P4', 'P5')
                AND (
                    (c.`status` = 'pending' AND c.`is_archived` = 0
                     AND c.`technician_id` = 0 AND c.`users_id` IN ({$technicians}))
@@ -573,14 +616,7 @@ class PluginTrallaBoard extends CommonDBTM
                          AND a.`technician_id` IN ({$technicians})
                          AND a.`plugin_tralla_boards_id` IN ({$boards})
                    )
-               )
-             GROUP BY c.`priority`"
-        );
-        while ($row = $rows->fetch_assoc()) {
-            $totals[strtoupper((string) $row['priority'])] = (int) $row['total'];
-        }
-
-        return $totals;
+               )";
     }
 
     /**
@@ -593,7 +629,18 @@ class PluginTrallaBoard extends CommonDBTM
         }
         ob_start();
         ?>
-    <section class="tralla-user-dash" aria-label="Manutenções por usuário"<?php if ($ajaxUrl !== ''): ?>
+        <?php
+        // Mensagem do grupo com os chamados P5 (inventário) de cada técnico; só o painel dos técnicos traz a lista.
+        $p5Report = [];
+        foreach ($dashboard['people'] as $person) {
+            if ((int) $person['users_id'] > 0 && isset($person['p5_calls'])) {
+                $nameParts = preg_split('/\s+/u', trim((string) $person['name'])) ?: [''];
+                $p5Report[] = ['name' => (string) end($nameParts), 'calls' => $person['p5_calls']];
+            }
+        }
+        ?>
+    <section class="tralla-user-dash" aria-label="Manutenções por usuário"<?php if ($p5Report !== []): ?>
+             data-p5-report="<?= tralla_h((string) json_encode($p5Report, JSON_UNESCAPED_UNICODE)) ?>"<?php endif; ?><?php if ($ajaxUrl !== ''): ?>
              data-user-profile-ajax="<?= tralla_h($ajaxUrl) ?>"
              data-user-profile-csrf="<?= tralla_h($csrf) ?>"<?php endif; ?>>
         <?php foreach ($dashboard['people'] as $person): ?>
@@ -633,7 +680,11 @@ class PluginTrallaBoard extends CommonDBTM
                     <?php endif; ?>
                     <div class="tralla-user-dash-prio" aria-label="Chamados por prioridade">
                         <?php foreach (array_keys(tralla_priorities()) as $priority): ?>
+                            <?php if ($priority === 'P5' && $p5Report !== []): ?>
+                            <span title="Copiar a mensagem dos chamados de inventário (P5)" role="button" tabindex="0" data-p5-copy style="cursor:pointer">
+                            <?php else: ?>
                             <span title="<?= tralla_h($priority) ?>">
+                            <?php endif; ?>
                                 <span class="tralla-card-badge tralla-priority-badge is-<?= tralla_h(strtolower($priority)) ?>"><?= tralla_h($priority) ?></span>
                                 <b><?= (int) ($person['priorities'][$priority] ?? 0) ?></b>
                             </span>

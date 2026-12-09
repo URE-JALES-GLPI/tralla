@@ -300,7 +300,7 @@ class PluginTrallaCard extends CommonDBTM
         return $codes;
     }
 
-    private static function currentCrm(array $card): string
+    public static function currentCrm(array $card): string
     {
         return (string) (self::codesForCard((int) $card['id'], (string) ($card['edit_payload'] ?? ''))['crm_code'] ?? '');
     }

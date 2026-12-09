@@ -4186,10 +4186,35 @@
                 close();
             }
         }
+        layer.querySelectorAll('[data-p5-copy]').forEach(function (chip) {
+            chip.addEventListener('click', function () { copyP5Report(layer); });
+            chip.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    copyP5Report(layer);
+                }
+            });
+        });
         bindBackdropDismiss(layer.querySelector('[data-tech-backdrop]'), close);
         layer.querySelector('[data-tech-close]').addEventListener('click', close);
         document.addEventListener('keydown', onKeydown, true);
         layer.querySelector('[data-tech-close]').focus();
+    }
+
+    /** Copia a mensagem do grupo com os chamados P5 (inventário) de todos os técnicos do painel. */
+    function copyP5Report(layer) {
+        var source = layer.querySelector('[data-p5-report]');
+        var report = [];
+        try { report = JSON.parse(source ? source.getAttribute('data-p5-report') : '[]') || []; } catch (error) { report = []; }
+        var text = ['Chamados Inventário - Rinha de Júnior'].concat(report.map(function (person) {
+            var calls = person.calls || [];
+            return '\n' + calls.length + 'X ' + person.name + calls.map(function (call) {
+                return '\n' + (String(call.crm || '').trim() || 'Nº do Chamado') + ' - ' + call.school;
+            }).join('');
+        })).join('\n');
+        copyToClipboard(text, function (ok) {
+            toast(ok ? 'Mensagem dos chamados P5 copiada.' : 'Não foi possível copiar a mensagem.', ok ? 'success' : 'error');
+        });
     }
 
     /** Trava o card aberto enquanto outro carrega: o conteúdo antigo não pode ser lido nem clicado. */
