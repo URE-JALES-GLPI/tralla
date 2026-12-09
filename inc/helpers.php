@@ -903,13 +903,70 @@ if (!function_exists('tralla_priorities')) {
                 'first' => ['h' => 8],   'palliative' => ['bd' => 2],   'definitive' => ['bd' => 4]],
             'P4' => ['label' => 'P4 · Mínima',    'name' => 'Mínima',     'color' => '#5f6368',
                 'first' => ['bd' => 5],  'palliative' => ['bd' => 15],  'definitive' => ['bd' => 15]],
-            // Inventário: só pode ser escolhida no período abaixo, e todos os prazos vencem
-            // na mesma data, qualquer que seja o dia da liberação.
-            'P5' => ['label' => 'P5 · Inventário', 'name' => 'Inventário', 'color' => '#1a4fa0',
-                'from' => '2026-12-01 00:00:00', 'until' => '2027-02-28 23:59:59',
-                'first' => ['until' => '2027-02-28 23:59:59'], 'palliative' => ['until' => '2027-02-28 23:59:59'],
-                'definitive' => ['until' => '2027-02-28 23:59:59']],
+            // Inventário: só pode ser escolhida dentro de um período cadastrado nas Configurações,
+            // e todos os prazos vencem no fim do período, qualquer que seja o dia da liberação.
+            'P5' => tralla_p5_spec(),
         ];
+    }
+}
+
+if (!function_exists('tralla_p5_periods')) {
+    /**
+     * Períodos de inventário (P5) cadastrados nas Configurações, em ordem.
+     * @return list<array{from:string, until:string}> datas Y-m-d
+     */
+    function tralla_p5_periods(): array
+    {
+        $decoded = class_exists('PluginTrallaConfig') ? json_decode(PluginTrallaConfig::get('p5_periods', '[]'), true) : [];
+        $periods = [];
+        foreach (is_array($decoded) ? $decoded : [] as $period) {
+            $from = (string) ($period['from'] ?? '');
+            $until = (string) ($period['until'] ?? '');
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $until) && $from <= $until) {
+                $periods[] = ['from' => $from, 'until' => $until];
+            }
+        }
+        usort($periods, static fn (array $a, array $b): int => strcmp($a['from'], $b['from']));
+
+        return $periods;
+    }
+}
+
+if (!function_exists('tralla_p5_period_at')) {
+    /** Período de inventário que contém a data (agora, sem data), com horário; null fora de todos. */
+    function tralla_p5_period_at(?string $when = null): ?array
+    {
+        $day = date('Y-m-d', (int) strtotime($when ?? tralla_now()));
+        foreach (tralla_p5_periods() as $period) {
+            if ($day >= $period['from'] && $day <= $period['until']) {
+                return ['from' => $period['from'] . ' 00:00:00', 'until' => $period['until'] . ' 23:59:59'];
+            }
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('tralla_p5_spec')) {
+    function tralla_p5_spec(): array
+    {
+        $period = tralla_p5_period_at();
+        // Sem período aberto a P5 não pode ser escolhida; o prazo de um card antigo vem do período em que foi liberado.
+        $span = $period !== null ? ['p5' => true, 'until' => $period['until']] : ['p5' => true];
+
+        return ['label' => 'P5 · Inventário', 'name' => 'Inventário', 'color' => '#1a4fa0', 'p5' => true,
+            'from' => $period['from'] ?? '', 'until' => $period['until'] ?? '',
+            'first' => $span, 'palliative' => $span, 'definitive' => $span];
+    }
+}
+
+if (!function_exists('tralla_dashboard_priorities')) {
+    /** Prioridades mostradas nas contagens: a P5 só aparece com um período de inventário aberto. */
+    function tralla_dashboard_priorities(): array
+    {
+        $keys = array_keys(tralla_priorities());
+
+        return tralla_p5_period_at() !== null ? $keys : array_values(array_diff($keys, ['P5']));
     }
 }
 
@@ -920,6 +977,9 @@ if (!function_exists('tralla_priority_selectable')) {
         $spec = tralla_priorities()[$priority] ?? null;
         if ($spec === null) {
             return false;
+        }
+        if (!empty($spec['p5'])) {
+            return tralla_p5_period_at($now) !== null;
         }
         $time = strtotime($now ?? tralla_now());
         return (!isset($spec['from']) || $time >= strtotime($spec['from']))
@@ -1042,6 +1102,9 @@ if (!function_exists('tralla_sla_span_label')) {
         if (isset($span['until'])) {
             return 'até ' . date('d/m/Y', (int) strtotime((string) $span['until']));
         }
+        if (!empty($span['p5'])) {
+            return 'até o fim do período';
+        }
         if (isset($span['h'])) {
             $hours = (float) $span['h'];
             if ($hours < 1) {
@@ -1060,6 +1123,20 @@ if (!function_exists('tralla_sla_deadline')) {
         $time = strtotime($start);
         if ($time === false) {
             return '';
+        }
+        if (!empty($span['p5'])) {
+            // Inventário: vence no fim do período em que o card foi liberado.
+            $period = tralla_p5_period_at($start);
+            if ($period !== null) {
+                return $period['until'];
+            }
+            // Liberado fora de qualquer período (antes do cadastro): vence no fim do primeiro período seguinte.
+            foreach (tralla_p5_periods() as $next) {
+                if ($next['until'] >= date('Y-m-d', $time)) {
+                    return $next['until'] . ' 23:59:59';
+                }
+            }
+            return date('Y-m-d 23:59:59', $time);
         }
         if (isset($span['until'])) {
             return date('Y-m-d H:i:s', (int) strtotime((string) $span['until']));

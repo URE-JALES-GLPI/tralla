@@ -43,6 +43,8 @@ class PluginTrallaConfig
             'preventiva_exclude' => '9, 25',
             'preventiva_last_import' => '0',
             'preventiva_last_import_attempt' => '0',
+            // Períodos de inventário (P5), JSON [{from, until}] em Y-m-d.
+            'p5_periods' => '[{"from":"2026-12-01","until":"2027-01-31"}]',
         ];
     }
 

@@ -483,7 +483,7 @@ class PluginTrallaBoard extends CommonDBTM
         foreach ($people as $i => $person) {
             $people[$i]['priorities'] = (int) $person['users_id'] > 0
                 ? self::getDashboardPriorityTotals([(int) $person['users_id']], $maintenanceBoardIds)
-                : array_fill_keys(array_keys(tralla_priorities()), 0);
+                : array_fill_keys(tralla_dashboard_priorities(), 0);
             $people[$i]['p5_calls'] = self::getP5Calls((int) $person['users_id'], $maintenanceBoardIds);
         }
 
@@ -548,15 +548,18 @@ class PluginTrallaBoard extends CommonDBTM
     {
         global $DB;
 
-        $totals = array_fill_keys(array_keys(tralla_priorities()), 0);
+        $keys = tralla_dashboard_priorities();
+        $totals = array_fill_keys($keys, 0);
         if ($technicianIds === [] || $boardIds === []) {
             return $totals;
         }
 
+        $inList = "'" . implode("', '", array_filter($keys, static fn (string $key): bool => $key !== 'P5')) . "'";
+        $p5 = self::p5PeriodCondition();
         $rows = $DB->doQuery(
             "SELECT c.`priority`, COUNT(*) AS `total`
              FROM `glpi_plugin_tralla_cards` AS c
-             WHERE c.`priority` IN ('P1', 'P2', 'P3', 'P4', 'P5')
+             WHERE (c.`priority` IN ({$inList})" . ($p5 !== '' ? " OR (c.`priority` = 'P5' AND {$p5})" : '') . ")
                AND " . self::dashboardCardCondition($technicianIds, $boardIds) . "
              GROUP BY c.`priority`"
         );
@@ -575,13 +578,14 @@ class PluginTrallaBoard extends CommonDBTM
     {
         global $DB;
 
-        if ($usersId <= 0 || $boardIds === []) {
+        $p5 = self::p5PeriodCondition();
+        if ($usersId <= 0 || $boardIds === [] || $p5 === '') {
             return [];
         }
         $rows = $DB->doQuery(
             "SELECT c.`id`, c.`name`, c.`edit_payload`
              FROM `glpi_plugin_tralla_cards` AS c
-             WHERE c.`priority` = 'P5'
+             WHERE c.`priority` = 'P5' AND {$p5}
                AND " . self::dashboardCardCondition([$usersId], $boardIds) . "
              ORDER BY c.`id`"
         );
@@ -593,6 +597,21 @@ class PluginTrallaBoard extends CommonDBTM
         }
 
         return $calls;
+    }
+
+    /**
+     * Só os P5 liberados no período de inventário aberto: cada período tem a sua contagem.
+     * Vazio fora de qualquer período (a P5 não aparece).
+     */
+    private static function p5PeriodCondition(): string
+    {
+        $period = tralla_p5_period_at();
+        if ($period === null) {
+            return '';
+        }
+
+        // As datas já vêm validadas (Y-m-d) de tralla_p5_periods().
+        return "COALESCE(c.`date_sla_start`, c.`date_creation`) BETWEEN '{$period['from']}' AND '{$period['until']}'";
     }
 
     /** Cards que contam para os técnicos no painel (pendente, em andamento, retirada, concluído e pausas aprovadas). */
@@ -679,7 +698,7 @@ class PluginTrallaBoard extends CommonDBTM
                         </p>
                     <?php endif; ?>
                     <div class="tralla-user-dash-prio" aria-label="Chamados por prioridade">
-                        <?php foreach (array_keys(tralla_priorities()) as $priority): ?>
+                        <?php foreach (tralla_dashboard_priorities() as $priority): ?>
                             <?php if ($priority === 'P5' && $p5Report !== []): ?>
                             <span title="Copiar a mensagem dos chamados de inventário (P5)" role="button" tabindex="0" data-p5-copy style="cursor:pointer">
                             <?php else: ?>

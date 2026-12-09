@@ -81,6 +81,38 @@ if (isset($_POST['save'])) {
             PluginTrallaConfig::set('ticket_sla_' . $kind . '_' . $priority, (string) $slaId);
         }
     }
+    if (isset($_POST['p5_from']) && is_array($_POST['p5_from'])) {
+        // Períodos de inventário (P5): cada linha com início e fim; linhas vazias ou marcadas para remover saem.
+        $p5Periods = [];
+        foreach ($_POST['p5_from'] as $index => $from) {
+            $from = trim((string) $from);
+            $until = trim((string) ($_POST['p5_until'][$index] ?? ''));
+            if (!empty($_POST['p5_remove'][$index]) || ($from === '' && $until === '')) {
+                continue;
+            }
+            $valid = static fn (string $day): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) === 1
+                && checkdate((int) substr($day, 5, 2), (int) substr($day, 8, 2), (int) substr($day, 0, 4));
+            if (!$valid($from) || !$valid($until) || $from > $until) {
+                Session::addMessageAfterRedirect('Período de inventário inválido: informe o início e o fim, com o fim depois do início. Os períodos não foram salvos.', false, ERROR);
+                $p5Periods = null;
+                break;
+            }
+            $p5Periods[] = ['from' => $from, 'until' => $until];
+        }
+        if ($p5Periods !== null) {
+            usort($p5Periods, static fn (array $a, array $b): int => strcmp($a['from'], $b['from']));
+            for ($i = 1, $n = count($p5Periods); $i < $n; $i++) {
+                if ($p5Periods[$i]['from'] <= $p5Periods[$i - 1]['until']) {
+                    Session::addMessageAfterRedirect('Os períodos de inventário não podem se sobrepor. Os períodos não foram salvos.', false, ERROR);
+                    $p5Periods = null;
+                    break;
+                }
+            }
+        }
+        if ($p5Periods !== null) {
+            PluginTrallaConfig::set('p5_periods', (string) json_encode($p5Periods));
+        }
+    }
     PluginTrallaConfig::clearCache();
 
     Session::addMessageAfterRedirect('Configurações salvas.', true);
@@ -381,6 +413,7 @@ echo "<script>document.title = 'Tralla';</script>";
             'ia'            => ['ti-sparkles', 'Inteligência artificial'],
             'categorias'    => ['ti-category', 'Categorias'],
             'preventiva'    => ['ti-clipboard-check', 'Preventiva'],
+            'inventario'    => ['ti-calendar-event', 'Inventário P5'],
             'modelos'       => ['ti-device-laptop', 'Modelos de máquina'],
         ] as $tabKey => [$tabIcon, $tabLabel]): ?>
             <button type="button" role="tab" class="tralla-config-tab" data-config-tab-button="<?= $tabKey ?>">
@@ -551,6 +584,52 @@ echo "<script>document.title = 'Tralla';</script>";
                     <i class="ti ti-plug-connected"></i> Testar chave e modelo
                 </button>
             <?php endif; ?>
+        </section>
+
+        <section class="tralla-card tralla-config-card" data-config-tab="inventario">
+            <header>
+                <h2><i class="ti ti-calendar-event"></i> Inventário P5</h2>
+                <p>A prioridade P5 só pode ser escolhida dentro de um destes períodos, e os prazos dos cards vencem no último dia do período.
+                    Fora deles a P5 some das contagens. Cada período tem a sua contagem: ela recomeça do zero quando o próximo começa.</p>
+            </header>
+            <?php
+            $p5Current = tralla_p5_period_at();
+            $p5Rows = tralla_p5_periods();
+            $p5Rows[] = ['from' => '', 'until' => ''];
+            ?>
+            <p class="tralla-hint"><?= $p5Current !== null
+                ? 'Período aberto agora: ' . tralla_h(date('d/m/Y', (int) strtotime($p5Current['from']))) . ' a ' . tralla_h(date('d/m/Y', (int) strtotime($p5Current['until']))) . '.'
+                : 'Nenhum período aberto hoje: a P5 não aparece.' ?></p>
+            <?php foreach ($p5Rows as $p5Index => $p5Row): ?>
+                <?php
+                $p5Count = 0;
+                if ($p5Row['from'] !== '') {
+                    $p5Count = (int) ($DB->doQuery(
+                        "SELECT COUNT(*) AS `total` FROM `glpi_plugin_tralla_cards` AS c
+                         WHERE c.`priority` = 'P5' AND c.`stage` = 1 AND c.`is_deleted` = 0 AND c.`is_draft` = 0
+                           AND COALESCE(c.`date_sla_start`, c.`date_creation`) BETWEEN '{$p5Row['from']} 00:00:00' AND '{$p5Row['until']} 23:59:59'"
+                    )->fetch_assoc()['total'] ?? 0);
+                }
+                ?>
+                <div class="tralla-form-row">
+                    <div class="tralla-field">
+                        <label for="tralla-p5-from-<?= (int) $p5Index ?>"><?= $p5Row['from'] === '' ? 'Novo período · início' : 'Início' ?></label>
+                        <input id="tralla-p5-from-<?= (int) $p5Index ?>" type="date" name="p5_from[<?= (int) $p5Index ?>]" value="<?= tralla_h($p5Row['from']) ?>">
+                    </div>
+                    <div class="tralla-field">
+                        <label for="tralla-p5-until-<?= (int) $p5Index ?>">Fim (último dia)</label>
+                        <input id="tralla-p5-until-<?= (int) $p5Index ?>" type="date" name="p5_until[<?= (int) $p5Index ?>]" value="<?= tralla_h($p5Row['until']) ?>">
+                    </div>
+                    <?php if ($p5Row['from'] !== ''): ?>
+                        <div class="tralla-field">
+                            <label>Chamados P5 no período</label>
+                            <strong><?= $p5Count ?></strong>
+                            <label class="tralla-check"><input type="checkbox" name="p5_remove[<?= (int) $p5Index ?>]" value="1"> Remover período</label>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+            <small class="tralla-hint">Para lançar outro período, preencha a última linha e salve.</small>
         </section>
 
         <section class="tralla-card tralla-config-card" data-config-tab="preventiva">

@@ -651,7 +651,10 @@
                         + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></div>';
                 }).join('') + '</div>'
                 + '<div class="tralla-user-profile-prio" data-user-prio hidden><h3>Chamados por prioridade</h3><div class="tralla-user-profile-prio-grid">'
-                + ['P1', 'P2', 'P3', 'P4', 'P5'].map(function (priority) {
+                + ['P1', 'P2', 'P3', 'P4', 'P5'].filter(function (priority) {
+                    // A P5 só vem do servidor com um período de inventário aberto.
+                    return Object.prototype.hasOwnProperty.call(user.priorities || {}, priority);
+                }).map(function (priority) {
                     return '<div><span class="tralla-card-badge tralla-priority-badge is-' + priority.toLowerCase() + '">' + priority + '</span>'
                         + '<strong>' + Number((user.priorities || {})[priority] || 0) + '</strong></div>';
                 }).join('') + '</div></div></section>';
