@@ -592,7 +592,7 @@ class PluginTrallaBoard extends CommonDBTM
         $calls = [];
         while ($row = $rows->fetch_assoc()) {
             // 'EE "Prof. Fulano"' vira 'Prof. Fulano'.
-            $school = trim(preg_replace('/^EE\s+/iu', '', trim((string) $row['name'])), " \t\"“”");
+            $school = trim(preg_replace(['/^EE\s+/iu', '/\s+/u'], ['', ' '], trim((string) $row['name'])), " \t\"“”");
             $calls[] = ['crm' => PluginTrallaCard::currentCrm($row), 'school' => $school];
         }
 
