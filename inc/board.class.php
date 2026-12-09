@@ -654,7 +654,10 @@ class PluginTrallaBoard extends CommonDBTM
         foreach ($dashboard['people'] as $person) {
             if ((int) $person['users_id'] > 0 && isset($person['p5_calls'])) {
                 $nameParts = preg_split('/\s+/u', trim((string) $person['name'])) ?: [''];
-                $p5Report[] = ['name' => (string) end($nameParts), 'calls' => $person['p5_calls']];
+                $surname = (string) end($nameParts);
+                // Apelidos usados no grupo.
+                $surname = ['Siqueira' => 'Masterbeef'][$surname] ?? $surname;
+                $p5Report[] = ['name' => $surname, 'calls' => $person['p5_calls']];
             }
         }
         ?>
