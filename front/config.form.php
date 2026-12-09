@@ -611,6 +611,13 @@ echo "<script>document.title = 'Tralla';</script>";
                     )->fetch_assoc()['total'] ?? 0);
                 }
                 ?>
+                <?php if ($p5Row['from'] !== ''): ?>
+                    <p style="align-items:center;display:flex;flex-wrap:wrap;gap:12px;margin:10px 0 0;">
+                        <strong><?= tralla_h(date('d/m/Y', (int) strtotime($p5Row['from']))) ?> a <?= tralla_h(date('d/m/Y', (int) strtotime($p5Row['until']))) ?></strong>
+                        <span class="tralla-card-badge tralla-priority-badge is-p5">P5</span> <?= $p5Count ?> chamado<?= $p5Count === 1 ? '' : 's' ?>
+                        <label class="tralla-check" style="margin:0 0 0 auto;"><input type="checkbox" name="p5_remove[<?= (int) $p5Index ?>]" value="1"> Remover período</label>
+                    </p>
+                <?php endif; ?>
                 <div class="tralla-form-row">
                     <div class="tralla-field">
                         <label for="tralla-p5-from-<?= (int) $p5Index ?>"><?= $p5Row['from'] === '' ? 'Novo período · início' : 'Início' ?></label>
@@ -620,13 +627,6 @@ echo "<script>document.title = 'Tralla';</script>";
                         <label for="tralla-p5-until-<?= (int) $p5Index ?>">Fim (último dia)</label>
                         <input id="tralla-p5-until-<?= (int) $p5Index ?>" type="date" name="p5_until[<?= (int) $p5Index ?>]" value="<?= tralla_h($p5Row['until']) ?>">
                     </div>
-                    <?php if ($p5Row['from'] !== ''): ?>
-                        <div class="tralla-field">
-                            <label>Chamados P5 no período</label>
-                            <strong><?= $p5Count ?></strong>
-                            <label class="tralla-check"><input type="checkbox" name="p5_remove[<?= (int) $p5Index ?>]" value="1"> Remover período</label>
-                        </div>
-                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
             <small class="tralla-hint">Para lançar outro período, preencha a última linha e salve.</small>
