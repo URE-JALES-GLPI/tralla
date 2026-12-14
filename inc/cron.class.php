@@ -29,6 +29,15 @@ class PluginTrallaCron extends CommonDBTM
     /** Acima disso, os lembretes do Pendente de um quadro viram uma mensagem só. */
     private const PENDING_SUMMARY_FROM = 4;
 
+    /** Até esta data (exclusive), o lembrete automático do Pendente não sai por WhatsApp; e-mail e SLA seguem. */
+    private const PENDING_WHATSAPP_PAUSED_UNTIL = '2027-01-01';
+
+    /** Data da volta (AAAA-MM-DD) se o WhatsApp do Pendente estiver pausado; vazio se não estiver. */
+    public static function pendingWhatsappPausedUntil(): string
+    {
+        return date('Y-m-d') < self::PENDING_WHATSAPP_PAUSED_UNTIL ? self::PENDING_WHATSAPP_PAUSED_UNTIL : '';
+    }
+
     private const REBOOT_QUIET_FROM = '06:58';
     private const REBOOT_QUIET_TO = '07:04';
 
@@ -196,6 +205,7 @@ class PluginTrallaCron extends CommonDBTM
         if (!$force && !tralla_pending_reminder_allowed_at($now)) {
             return 0;
         }
+        $whatsappPaused = !$force && self::pendingWhatsappPausedUntil() !== '';
         foreach ($DB->request([
             'SELECT'     => ['c.*', 'b.name AS board_name', 'b.entities_id AS board_entities_id',
                 'b.notify_email AS board_notify_email', 'b.notify_whatsapp AS board_notify_whatsapp'],
@@ -209,6 +219,9 @@ class PluginTrallaCron extends CommonDBTM
                 'c.is_archived' => 0, 'c.is_deleted' => 0, 'c.priority' => ['!=', ''],
             ] + ($boardId > 0 ? ['c.plugin_tralla_boards_id' => $boardId] : []),
         ]) as $card) {
+            if ($whatsappPaused) {
+                $card['board_notify_whatsapp'] = 0;
+            }
             $minutes = tralla_pending_reminder_minutes((string) $card['priority']);
             $base = strtotime((string) ($card['pending_reminded_at'] ?: ($card['date_sla_start'] ?: $card['date_creation'])));
             if ($minutes <= 0 || $base === false) {

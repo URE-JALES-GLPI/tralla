@@ -272,6 +272,10 @@ echo "<script>document.title = 'Tralla';</script>";
                         <input type="checkbox" name="notify_whatsapp" value="1" <?= !empty($board->fields['notify_whatsapp']) ? 'checked' : '' ?> <?= $canUpdate ? '' : 'disabled' ?>>
                         Notificar por WhatsApp
                     </label>
+                    <?php require_once GLPI_ROOT . '/plugins/tralla/inc/cron.class.php'; $pausedUntil = PluginTrallaCron::pendingWhatsappPausedUntil(); ?>
+                    <?php if ($pausedUntil !== ''): ?>
+                        <p class="tralla-muted">Lembretes automáticos do Pendente por WhatsApp pausados até <?= date('d/m/Y', strtotime($pausedUntil)) ?>. Avisos de SLA e e-mails continuam.</p>
+                    <?php endif; ?>
                     <?php if ($canUpdate): ?>
                         <div>
                             <button type="submit" name="notify_force" value="1" class="tralla-btn tralla-btn-ghost"
