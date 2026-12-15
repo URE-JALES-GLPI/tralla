@@ -743,7 +743,18 @@ try {
             }
             $detail = PluginTrallaCard::decide($cardId, true, '', $userId, $isAdmin, tralla_post_string('priority'), tralla_post_string('code'),
                 tralla_post_int('seintec') === 1, $backupIds);
-            tralla_json(['ok' => true, 'data' => ['card' => $detail, 'state' => tralla_ajax_state((int) $detail['plugin_tralla_boards_id'])]]);
+            $extra = [];
+            $technicianId = tralla_post_int('technician_id');
+            if ($technicianId > 0) {
+                // Liberação P5 já encaminhada: a liberação vale mesmo se a atribuição falhar.
+                try {
+                    $detail = PluginTrallaCard::assignTechnician((int) $detail['id'], $technicianId, $userId);
+                    $extra['assigned_to'] = tralla_user_name($technicianId);
+                } catch (Throwable $e) {
+                    $extra['assign_error'] = $e->getMessage();
+                }
+            }
+            tralla_json(['ok' => true, 'data' => ['card' => $detail, 'state' => tralla_ajax_state((int) $detail['plugin_tralla_boards_id'])] + $extra]);
 
         case 'machine_backup':
             tralla_ajax_require(UPDATE);

@@ -2486,6 +2486,9 @@
     function priorityDialog(card) {
         var savedCrm = currentCrm(card);
         var list = selectablePriorities();
+        // P5 (inventário): o SuperAdmin pode já encaminhar o card a um técnico ao liberar.
+        var releaseTechs = state.board && state.board.can_defer_call
+            ? (state.technicians || []).filter(function (item) { return Number(item.id) > 0; }) : [];
         return new Promise(function (resolve) {
             var uid = 'tralla-priority-' + Date.now();
             var previousFocus = document.activeElement;
@@ -2513,6 +2516,13 @@
                         + ' · Definitiva: ' + esc(item.definitive) + '</small></span></label>';
                 }).join('')
                 + '</div>'
+                + (releaseTechs.length
+                    ? '<label class="tralla-field" data-release-tech-field hidden style="margin:0 0 16px">'
+                        + '<span>Encaminhar para técnico (opcional)</span>'
+                        + '<select class="tralla-select" data-release-tech><option value="">Não encaminhar: fica no Pendente para Pegar</option>'
+                        + releaseTechs.map(function (item) { return '<option value="' + Number(item.id) + '">' + esc(item.name) + '</option>'; }).join('')
+                        + '</select></label>'
+                    : '')
                 + (state.board && state.board.can_defer_call
                     ? '<label class="tralla-priority-seintec"><input type="checkbox" data-approval-seintec>'
                         + '<span class="tralla-priority-seintec-icon" aria-hidden="true"><i class="ti ti-school"></i></span>'
@@ -2534,7 +2544,10 @@
             var confirmEl = layer.querySelector('[data-dialog-confirm]');
             var crmEl = layer.querySelector('[data-approval-code]');
             var seintecEl = layer.querySelector('[data-approval-seintec]');
+            var techField = layer.querySelector('[data-release-tech-field]');
+            var techEl = layer.querySelector('[data-release-tech]');
             var finished = false;
+            function chosenTech() { return techField && !techField.hidden && techEl.value ? Number(techEl.value) : 0; }
             function crmOptional() { return !!(seintecEl && seintecEl.checked); }
             function selected() {
                 var checked = layer.querySelector('[data-priority-choice] input:checked');
@@ -2574,6 +2587,7 @@
             }
             layer.querySelectorAll('input[type="radio"]').forEach(function (radio) {
                 radio.addEventListener('change', function () {
+                    if (techField) { techField.hidden = selected() !== 'P5'; }
                     if (savedCrm) {
                         layer.querySelector('[data-approval-code-field]').style.display = crmChoice() === 'change' ? 'block' : 'none';
                         layer.querySelector('[data-crm-choice]').style.marginBottom = crmChoice() === 'change' ? '0' : '24px';
@@ -2587,7 +2601,7 @@
                 if (confirmEl.disabled) { return; }
                 var backupBoxes = layer.querySelectorAll('[data-release-backup]');
                 finish({
-                    priority: selected(), code: crmValue(), seintec: crmOptional(),
+                    priority: selected(), code: crmValue(), seintec: crmOptional(), technician_id: chosenTech(),
                     backup_ids: backupBoxes.length ? Array.prototype.filter.call(backupBoxes, function (box) { return box.checked; })
                         .map(function (box) { return Number(box.value); }) : null
                 });
@@ -4691,6 +4705,7 @@
         var chosenPriority = '';
         var chosenCode = '';
         var chosenSeintec = 0;
+        var chosenTech = 0;
         var chosenBackup = null;
         var departingCard = Object.assign({}, activeCard);
         var decisionPosition = approvalCardsInBoard().findIndex(function (item) { return Number(item.id) === Number(cardId); });
@@ -5134,6 +5149,7 @@
                     chosenCode = releaseChoice.code;
                     chosenSeintec = releaseChoice.seintec ? 1 : 0;
                     chosenBackup = releaseChoice.backup_ids;
+                    chosenTech = releaseChoice.technician_id || 0;
                 } else if (kind === 'pause' || kind === 'resume' || kind === 'transfer' || kind === 'takeover') {
                     var approvalCodeLabel = kind === 'pause' ? 'Chamado Externo' : 'Código CRM';
                     var savedCode = kind === 'pause' ? '' : currentCrm(activeCard);
@@ -5191,7 +5207,7 @@
                 await openCard(data.approval ? data.approval.id : data.card.id);
             } else if (action === 'approve') {
                 beginDecision();
-                data = await api('approve_card', { id: cardId, priority: chosenPriority, code: chosenCode, seintec: chosenSeintec,
+                data = await api('approve_card', { id: cardId, priority: chosenPriority, code: chosenCode, seintec: chosenSeintec, technician_id: chosenTech || undefined,
                     backup_ids: chosenBackup ? JSON.stringify(chosenBackup) : undefined });
                 applyState(data);
                 scheduleDepartingCard(departingCard, 'approved');
@@ -5210,8 +5226,13 @@
                 } else if (kind === 'pause' || kind === 'resume') {
                     toast(kind === 'pause' ? 'Card pausado.' : 'Card despausado.', 'success');
                     await afterDecision(data.card.id);
+                } else if (isCallReleaseApproval && data.assigned_to) {
+                    toast('Card liberado como ' + (priorityInfo(chosenPriority).label || chosenPriority) + ' e encaminhado para ' + data.assigned_to + '.', 'success');
+                    await afterDecision(0);
                 } else if (isCallReleaseApproval) {
-                    toast('Card liberado como ' + (priorityInfo(chosenPriority).label || chosenPriority) + '. Um técnico já pode clicar em Pegar.', 'success');
+                    toast('Card liberado como ' + (priorityInfo(chosenPriority).label || chosenPriority) + '. '
+                        + (data.assign_error ? 'Não foi encaminhado: ' + data.assign_error : 'Um técnico já pode clicar em Pegar.'),
+                        data.assign_error ? 'error' : 'success');
                     await afterDecision(0);
                 } else {
                     toast(departingCard.workflow_type === 'call'
