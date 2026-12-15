@@ -58,6 +58,15 @@ if (isset($_POST['save'])) {
     } catch (Throwable $e) {
         Session::addMessageAfterRedirect($e->getMessage() . ' (Preventiva não foi salva.)', false, ERROR);
     }
+    try {
+        PluginTrallaConfig::saveGroupWebhook(
+            tralla_post_string('group_webhook_url'),
+            tralla_post_string('group_webhook_secret'),
+            !empty($_POST['group_webhook_secret_remove'])
+        );
+    } catch (Throwable $e) {
+        Session::addMessageAfterRedirect($e->getMessage() . ' (Avisos em grupos não foram salvos.)', false, ERROR);
+    }
     require_once GLPI_ROOT . '/plugins/tralla/inc/reportai.class.php';
     if (!empty($_POST['groq_key_remove'])) {
         PluginTrallaReportAi::removeKey();
@@ -297,6 +306,20 @@ if (isset($_POST['contact_add']) || isset($_POST['contact_remove'])) {
         Session::addMessageAfterRedirect($e->getMessage(), false, ERROR);
     }
     Html::redirect($pluginUrl . '/front/config.form.php#tralla-contacts');
+}
+
+if (isset($_POST['group_test'])) {
+    if (!PluginTrallaConfig::groupNotifyEnabled()) {
+        Session::addMessageAfterRedirect('Salve a URL e o segredo do n8n antes de testar.', false, ERROR);
+    } else {
+        $ok = tralla_group_notify('teste', "🧪 Teste do Tralla: avisos em grupos funcionando.\nEnviado por " . tralla_user_name((int) Session::getLoginUserID()) . '.');
+        Session::addMessageAfterRedirect(
+            $ok ? 'Teste enviado ao grupo de testes pelo n8n.' : 'O n8n não confirmou o envio. Veja o log tralla do GLPI.',
+            $ok,
+            $ok ? INFO : ERROR
+        );
+    }
+    Html::back();
 }
 
 if (isset($_POST['test_email'])) {
@@ -557,6 +580,31 @@ echo "<script>document.title = 'Tralla';</script>";
             </div>
             <button type="submit" name="test_email" value="1" class="tralla-btn tralla-btn-ghost">
                 <i class="ti ti-send"></i> Enviar e-mail de teste para mim
+            </button>
+        </section>
+
+        <section class="tralla-card tralla-config-card" data-config-tab="notificacoes">
+            <header>
+                <h2><i class="ti ti-brand-whatsapp"></i> Avisos em grupos do WhatsApp (n8n)</h2>
+                <p>Com a URL e o segredo preenchidos, os avisos de WhatsApp dos quadros (pendentes e SLA) e o lembrete de retirada vão para os grupos da comunidade, um grupo por tipo, e não mais para cada pessoa. O e-mail continua igual. Em branco, volta a mandar para cada pessoa.</p>
+            </header>
+            <div class="tralla-field">
+                <label for="tralla-group-webhook-url">URL do webhook do n8n</label>
+                <input id="tralla-group-webhook-url" type="url" name="group_webhook_url" maxlength="255"
+                       placeholder="http://servidor:5678/webhook/glpi-aviso"
+                       value="<?= tralla_h($config['group_webhook_url'] ?? '') ?>">
+            </div>
+            <div class="tralla-field">
+                <label for="tralla-group-webhook-secret">Segredo do webhook</label>
+                <input id="tralla-group-webhook-secret" type="password" name="group_webhook_secret" maxlength="128" autocomplete="new-password"
+                       placeholder="<?= ($config['group_webhook_secret_encrypted'] ?? '') !== '' ? 'Segredo salvo — deixe em branco para manter' : 'Cole o segredo do n8n' ?>">
+                <small>Fica criptografado com a chave do GLPI.</small>
+            </div>
+            <?php if (($config['group_webhook_secret_encrypted'] ?? '') !== ''): ?>
+                <label class="tralla-check"><input type="checkbox" name="group_webhook_secret_remove" value="1"> Remover o segredo (volta a mandar para cada pessoa)</label>
+            <?php endif; ?>
+            <button type="submit" name="group_test" value="1" class="tralla-btn tralla-btn-ghost">
+                <i class="ti ti-send"></i> Enviar teste ao grupo de testes
             </button>
         </section>
 

@@ -400,6 +400,15 @@ class PluginTrallaCron extends CommonDBTM
         $cardId = (int) $card['id'];
         $link = rtrim((string) ($CFG_GLPI['url_base'] ?? ''), '/') . '/plugins/tralla/front/kanban.php?boards_id='
             . (int) $card['plugin_tralla_boards_id'];
+        // Com o n8n configurado, o WhatsApp vai uma vez para o grupo do tipo, e não para cada pessoa.
+        $group = !empty($card['board_notify_whatsapp']) && PluginTrallaConfig::groupNotifyEnabled();
+        if ($group) {
+            $tipo = ['pending_priority' => 'pendente', 'sla_alert' => 'sla'][$type] ?? $type;
+            $groupText = $text . (($card['board_name'] ?? '') !== '' ? "\nQuadro: " . $card['board_name'] : '');
+            $sent = tralla_group_notify($tipo, $groupText);
+            self::logNotification($cardId, $type, 'whatsapp', 'grupo:' . $tipo, $sent ? 'sent' : 'failed', $groupText);
+            self::$delivery[$sent ? 'whatsapp_sent' : 'whatsapp_failed']++;
+        }
         // Um número ou e-mail cadastrado em mais de um usuário recebe o aviso uma vez só.
         $sentNumbers = [];
         $sentEmails = [];
@@ -433,7 +442,7 @@ class PluginTrallaCron extends CommonDBTM
                     self::$delivery[$sent ? 'email_queued' : 'email_failed']++;
                 }
             }
-            if (!empty($card['board_notify_whatsapp'])) {
+            if (!$group && !empty($card['board_notify_whatsapp'])) {
                 $phone = trim((string) ($user['mobile'] ?: $user['phone']));
                 $number = tralla_whatsapp_number($phone);
                 if ($number === '') {
@@ -467,6 +476,12 @@ class PluginTrallaCron extends CommonDBTM
         $entitiesId = (int) ($board['entities_id'] ?? 0);
         $boardName = (string) ($board['name'] ?? 'Quadro');
         $code = tralla_display_code($card, 'maintenance');
+
+        if ($type === 'withdrawal_reminder' && PluginTrallaConfig::groupNotifyEnabled()) {
+            $groupText = "Tralla – card #{$code} aguardando retirada\n" . $card['name'] . "\nQuadro: " . $boardName;
+            $sent = tralla_group_notify('retirada', $groupText);
+            self::logNotification($cards_id, $type, 'whatsapp', 'grupo:retirada', $sent ? 'sent' : 'failed', $groupText);
+        }
 
         $emails = [];
         if (PluginTrallaConfig::notificationsEnabled()) {

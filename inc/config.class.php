@@ -44,6 +44,9 @@ class PluginTrallaConfig
             'preventiva_last_import' => '0',
             'preventiva_last_import_attempt' => '0',
             // Períodos de inventário (P5), JSON [{from, until}] em Y-m-d.
+            // Avisos de WhatsApp em grupos, pelo n8n (webhook que recebe {tipo, texto}).
+            'group_webhook_url' => '',
+            'group_webhook_secret_encrypted' => '',
             'p5_periods' => '[{"from":"2026-12-01","until":"2027-01-31"}]',
         ];
     }
@@ -126,6 +129,46 @@ class PluginTrallaConfig
     public static function assignatureToken(): string
     {
         return trim(self::get('assignature_token'));
+    }
+
+    /** Webhook do n8n que manda os avisos para os grupos; vazio = avisos individuais como antes. */
+    public static function groupWebhookUrl(): string
+    {
+        return trim(self::get('group_webhook_url'));
+    }
+
+    public static function groupWebhookSecret(): string
+    {
+        $encrypted = self::get('group_webhook_secret_encrypted');
+        try {
+            return $encrypted === '' ? '' : (string) (new GLPIKey())->decrypt($encrypted);
+        } catch (Throwable $e) {
+            return '';
+        }
+    }
+
+    /** Avisos de WhatsApp vão para os grupos (n8n) no lugar das mensagens individuais? */
+    public static function groupNotifyEnabled(): bool
+    {
+        return self::groupWebhookUrl() !== '' && self::groupWebhookSecret() !== '';
+    }
+
+    public static function saveGroupWebhook(string $url, string $secret, bool $removeSecret): void
+    {
+        $url = trim($url);
+        if ($url !== '' && (!filter_var($url, FILTER_VALIDATE_URL) || !preg_match('~^https?://~i', $url))) {
+            throw new RuntimeException('A URL do webhook do n8n é inválida.');
+        }
+        self::set('group_webhook_url', $url);
+        if ($removeSecret) {
+            self::set('group_webhook_secret_encrypted', '');
+        } elseif (trim($secret) !== '') {
+            if (!preg_match('~^[A-Za-z0-9]{20,128}$~D', trim($secret))) {
+                throw new RuntimeException('O segredo do webhook do n8n é inválido.');
+            }
+            self::set('group_webhook_secret_encrypted', (new GLPIKey())->encrypt(trim($secret)));
+        }
+        self::clearCache();
     }
 
     public static function notificationsEnabled(): bool

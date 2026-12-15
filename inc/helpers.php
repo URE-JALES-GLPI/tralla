@@ -1044,6 +1044,41 @@ if (!function_exists('tralla_whatsapp_live_transcript')) {
     }
 }
 
+if (!function_exists('tralla_group_notify')) {
+    /**
+     * Manda um aviso ao n8n, que o entrega no grupo do WhatsApp daquele tipo
+     * (pendente, sla, retirada, teste). Falso se não configurado ou se o n8n recusar.
+     */
+    function tralla_group_notify(string $tipo, string $text): bool
+    {
+        $url = PluginTrallaConfig::groupWebhookUrl();
+        $secret = PluginTrallaConfig::groupWebhookSecret();
+        if ($url === '' || $secret === '' || trim($text) === '' || !function_exists('curl_init')) {
+            return false;
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'X-Aviso-Token: ' . $secret],
+            CURLOPT_POSTFIELDS     => json_encode(['tipo' => $tipo, 'texto' => $text], JSON_UNESCAPED_UNICODE),
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 30,
+        ]);
+        $body = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $data = is_string($body) ? json_decode($body, true) : null;
+        $ok = $status >= 200 && $status < 300 && is_array($data) && !empty($data['ok']);
+        if (!$ok) {
+            Toolbox::logInFile('tralla', 'Aviso em grupo (' . $tipo . ') não enviado: HTTP ' . $status . ' '
+                . mb_substr(is_string($body) ? $body : '', 0, 200) . PHP_EOL);
+        }
+
+        return $ok;
+    }
+}
+
 if (!function_exists('tralla_whatsapp_send')) {
     /** Envia texto pela EvolutionAPI configurada no plugin WhatsAppSimples. */
     function tralla_whatsapp_send(string $phone, string $text): bool
