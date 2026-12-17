@@ -143,6 +143,8 @@ class PluginTrallaCron extends CommonDBTM
                 $count++;
             }
 
+            self::flushWithdrawalGroup();
+
             $count += self::remindPendingByPriority();
             $count += self::warnSlaDeadlines();
         }
@@ -457,6 +459,37 @@ class PluginTrallaCron extends CommonDBTM
         }
     }
 
+    /** Lembretes de retirada da rodada atual, esperando para sair juntos no grupo. */
+    private static array $withdrawalGroup = [];
+
+    /** Máximo de cards por mensagem do grupo (o WhatsApp não aceita texto muito longo). */
+    private const WITHDRAWAL_GROUP_MAX = 25;
+
+    /** Manda os lembretes de retirada acumulados: uma mensagem por quadro (várias, se passar do máximo). */
+    private static function flushWithdrawalGroup(): void
+    {
+        $byBoard = [];
+        foreach (self::$withdrawalGroup as $item) {
+            $byBoard[$item['board']][] = $item;
+        }
+        self::$withdrawalGroup = [];
+
+        foreach ($byBoard as $board => $items) {
+            foreach (array_chunk($items, self::WITHDRAWAL_GROUP_MAX) as $part) {
+                if (count($part) === 1) {
+                    $text = "Tralla – card #{$part[0]['code']} aguardando retirada\n" . $part[0]['name'] . "\nQuadro: " . $board;
+                } else {
+                    $lines = array_map(static fn (array $i): string => "• #{$i['code']} " . $i['name'], $part);
+                    $text = 'Tralla – ' . count($part) . " cards aguardando retirada\nQuadro: " . $board . "\n\n" . implode("\n", $lines);
+                }
+                $sent = tralla_group_notify('retirada', $text);
+                foreach ($part as $item) {
+                    self::logNotification($item['id'], 'withdrawal_reminder', 'whatsapp', 'grupo:retirada', $sent ? 'sent' : 'failed', $text);
+                }
+            }
+        }
+    }
+
     private static function notifyCard(int $cards_id, string $type, string $message): void
     {
         global $DB;
@@ -478,9 +511,8 @@ class PluginTrallaCron extends CommonDBTM
         $code = tralla_display_code($card, 'maintenance');
 
         if ($type === 'withdrawal_reminder' && PluginTrallaConfig::groupNotifyEnabled()) {
-            $groupText = "Tralla – card #{$code} aguardando retirada\n" . $card['name'] . "\nQuadro: " . $boardName;
-            $sent = tralla_group_notify('retirada', $groupText);
-            self::logNotification($cards_id, $type, 'whatsapp', 'grupo:retirada', $sent ? 'sent' : 'failed', $groupText);
+            // Os lembretes da mesma rodada saem juntos, numa mensagem só (ver flushWithdrawalGroup).
+            self::$withdrawalGroup[] = ['id' => $cards_id, 'code' => $code, 'name' => (string) $card['name'], 'board' => $boardName];
         }
 
         $emails = [];
