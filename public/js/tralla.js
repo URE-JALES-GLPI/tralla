@@ -5369,14 +5369,16 @@
 
     function editNewMachineRow() {
         return '<div class="tralla-edit-new-machine" data-edit-new-machine>'
+            + '<div class="tralla-edit-new-head">'
+            + '<strong><i class="ti ti-device-laptop"></i> Nova máquina</strong>'
+            + '<button type="button" class="tralla-icon-btn" data-remove-edit-new title="Remover">'
+            + '<i class="ti ti-trash"></i></button></div>'
             + '<div class="tralla-add-machine-grid">'
             + '<div class="tralla-field"><label>Quantidade</label>'
             + '<input type="number" data-edit-new-quantity min="1" max="' + quantityMax() + '" step="1" value="1" inputmode="numeric"></div>'
             + '<div class="tralla-field"><label>Modelo</label><select data-edit-new-model>'
             + modelOptions('') + '</select></div>'
             + '</div>'
-            + '<button type="button" class="tralla-icon-btn" data-remove-edit-new title="Remover modelo">'
-            + '<i class="ti ti-x"></i></button>'
             + '</div>';
     }
 

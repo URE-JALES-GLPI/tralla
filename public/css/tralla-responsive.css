@@ -277,3 +277,38 @@
         min-height: 42px;
     }
 }
+
+/* Edição do card: bloco "Nova máquina" no mesmo padrão dos cartões de máquina */
+#tralla-edit-form .tralla-edit-new-machine {
+    background: var(--tr-surface-2);
+    border: 1px solid var(--tr-border);
+    border-left: 3px solid var(--tr-primary);
+    border-radius: var(--tr-radius);
+    margin-bottom: 14px;
+    padding: 16px 18px;
+}
+#tralla-edit-form .tralla-edit-new-head {
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+#tralla-edit-form .tralla-edit-new-head strong { align-items: center; display: inline-flex; gap: 8px; }
+#tralla-edit-form .tralla-edit-new-machine .tralla-add-machine-grid {
+    gap: 14px;
+    grid-template-columns: 110px minmax(0, 1fr);
+    margin-top: 0;
+}
+#tralla-edit-form .tralla-edit-new-machine .tralla-add-machine-grid .tralla-field:first-child { grid-column: auto; }
+#tralla-edit-form .tralla-edit-new-machine .tralla-field { margin-top: 0; }
+#tralla-edit-form .tralla-edit-new-machine select,
+#tralla-edit-form .tralla-edit-new-machine input { width: 100%; }
+#tralla-edit-form [data-add-edit-machine] {
+    border: 1px dashed var(--tr-border-strong);
+    justify-content: center;
+    padding: 10px 12px;
+    width: 100%;
+}
+@media (max-width: 560px) {
+    #tralla-edit-form .tralla-edit-new-machine .tralla-add-machine-grid { grid-template-columns: minmax(0, 1fr); }
+}
