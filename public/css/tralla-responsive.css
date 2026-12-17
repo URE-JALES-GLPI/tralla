@@ -312,3 +312,11 @@
 @media (max-width: 560px) {
     #tralla-edit-form .tralla-edit-new-machine .tralla-add-machine-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Aviso de finalizar com máquina pendente: nota alinhada com os cartões acima */
+.tralla-dialog .tralla-finalize-pending-note,
+.tralla-dialog p.tralla-finalize-pending-note {
+    margin: 12px 24px 4px;
+    padding: 0;
+    text-align: left;
+}
