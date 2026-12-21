@@ -35,6 +35,9 @@ class PluginTrallaCron extends CommonDBTM
     /** Data da volta (AAAA-MM-DD) se o WhatsApp do Pendente estiver pausado; vazio se não estiver. */
     public static function pendingWhatsappPausedUntil(): string
     {
+        if (tralla_notificagl_ativa()) {
+            return '';   // com a Central de Avisos, a pausa fica lá
+        }
         return date('Y-m-d') < self::PENDING_WHATSAPP_PAUSED_UNTIL ? self::PENDING_WHATSAPP_PAUSED_UNTIL : '';
     }
 
@@ -254,7 +257,7 @@ class PluginTrallaCron extends CommonDBTM
                 $text = 'Tralla – ' . count($boardCards) . " cards aguardando técnico no Pendente\n"
                     . implode(', ', $codes) . "\n"
                     . 'O mais antigo está há ' . self::durationLabel($oldest);
-                self::notifyUsers($boardCards[0]['card'], $members, 'pending_priority', count($boardCards) . ' cards pendentes', $text);
+                self::notifyUsers($boardCards[0]['card'], $members, 'pending_priority', count($boardCards) . ' cards pendentes', $text, $force);
                 foreach ($boardCards as $item) {
                     $DB->update('glpi_plugin_tralla_cards', ['pending_reminded_at' => tralla_now()], ['id' => (int) $item['card']['id']]);
                     $count++;
@@ -267,7 +270,7 @@ class PluginTrallaCron extends CommonDBTM
                     . $card['name'] . "\n"
                     . 'Prioridade: ' . (tralla_priorities()[$card['priority']]['label'] ?? $card['priority']) . "\n"
                     . 'No Pendente há ' . self::durationLabel($item['waiting']);
-                self::notifyUsers($card, $members, 'pending_priority', 'card pendente #' . $item['code'], $text);
+                self::notifyUsers($card, $members, 'pending_priority', 'card pendente #' . $item['code'], $text, $force);
                 $DB->update('glpi_plugin_tralla_cards', ['pending_reminded_at' => tralla_now()], ['id' => (int) $card['id']]);
                 $count++;
             }
@@ -335,7 +338,7 @@ class PluginTrallaCron extends CommonDBTM
                 . implode("\n", $alerts) . "\n"
                 . 'Técnico: ' . tralla_user_name((int) $card['technician_id']);
             $recipients = array_merge([(int) $card['technician_id']], self::boardApproverIds((int) $card['plugin_tralla_boards_id']));
-            self::notifyUsers($card, $recipients, 'sla_alert', 'SLA perto de estourar #' . $code, $text);
+            self::notifyUsers($card, $recipients, 'sla_alert', 'SLA perto de estourar #' . $code, $text, $force);
             $DB->update('glpi_plugin_tralla_cards', [
                 'sla_alerts_sent' => substr(implode(',', array_unique(array_merge($sent, $newMarks))), 0, 255),
             ], ['id' => (int) $card['id']]);
@@ -395,7 +398,7 @@ class PluginTrallaCron extends CommonDBTM
      * Envia a mensagem a cada usuário pelos canais ligados no quadro do card:
      * e-mail padrão do GLPI e WhatsApp pelo celular (ou telefone) do cadastro.
      */
-    private static function notifyUsers(array $card, array $userIds, string $type, string $subject, string $text): void
+    private static function notifyUsers(array $card, array $userIds, string $type, string $subject, string $text, bool $force = false): void
     {
         global $DB, $CFG_GLPI;
 
@@ -407,6 +410,9 @@ class PluginTrallaCron extends CommonDBTM
         if ($group) {
             $tipo = ['pending_priority' => 'pendente', 'sla_alert' => 'sla'][$type] ?? $type;
             $groupText = $text . (($card['board_name'] ?? '') !== '' ? "\nQuadro: " . $card['board_name'] : '');
+        }
+        // A Central de Avisos pode ter desligado ou pausado o aviso neste canal ("Forçar" passa pela pausa).
+        if ($group && tralla_aviso_ok($type, 'grupo', 'grupo:' . $tipo, $groupText, $force)) {
             $sent = tralla_group_notify($tipo, $groupText);
             self::logNotification($cardId, $type, 'whatsapp', 'grupo:' . $tipo, $sent ? 'sent' : 'failed', $groupText);
             self::$delivery[$sent ? 'whatsapp_sent' : 'whatsapp_failed']++;
@@ -435,7 +441,7 @@ class PluginTrallaCron extends CommonDBTM
                 $address = strtolower(trim(is_array($email) ? (string) $email['email'] : ''));
                 if ($address === '') {
                     self::$delivery['email_missing']++;
-                } elseif (!isset($sentEmails[$address])) {
+                } elseif (!isset($sentEmails[$address]) && tralla_aviso_ok($type, 'email', $address, $text, $force)) {
                     $sentEmails[$address] = true;
                     $html = '<p>' . nl2br(tralla_h($text)) . '</p><p><a href="' . tralla_h($link) . '">Abrir o quadro no Tralla</a></p>';
                     $sent = tralla_queue_email($address, '[URE] Tralla — ' . $subject, $html,
@@ -449,7 +455,7 @@ class PluginTrallaCron extends CommonDBTM
                 $number = tralla_whatsapp_number($phone);
                 if ($number === '') {
                     self::$delivery['whatsapp_missing']++;
-                } elseif (!isset($sentNumbers[$number])) {
+                } elseif (!isset($sentNumbers[$number]) && tralla_aviso_ok($type, 'whatsapp', $phone, $text, $force)) {
                     $sentNumbers[$number] = true;
                     $sent = tralla_whatsapp_send($phone, $text);
                     self::logNotification($cardId, $type, 'whatsapp', $phone, $sent ? 'sent' : 'failed', $text);
@@ -510,7 +516,8 @@ class PluginTrallaCron extends CommonDBTM
         $boardName = (string) ($board['name'] ?? 'Quadro');
         $code = tralla_display_code($card, 'maintenance');
 
-        if ($type === 'withdrawal_reminder' && PluginTrallaConfig::groupNotifyEnabled()) {
+        if ($type === 'withdrawal_reminder' && PluginTrallaConfig::groupNotifyEnabled()
+            && tralla_aviso_ok($type, 'grupo', 'grupo:retirada', $code . ' ' . $card['name'])) {
             // Os lembretes da mesma rodada saem juntos, numa mensagem só (ver flushWithdrawalGroup).
             self::$withdrawalGroup[] = ['id' => $cards_id, 'code' => $code, 'name' => (string) $card['name'], 'board' => $boardName];
         }
@@ -532,6 +539,9 @@ class PluginTrallaCron extends CommonDBTM
             . '<strong>Nome:</strong> ' . tralla_h((string) $card['name']) . '</p>';
 
         foreach ($emails as $email) {
+            if (!tralla_aviso_ok($type, 'email', $email, $message)) {
+                continue;
+            }
             $sent = tralla_queue_email($email, $subject, $html, $entitiesId, $cards_id);
             self::logNotification(
                 $cards_id,
@@ -554,6 +564,7 @@ class PluginTrallaCron extends CommonDBTM
     ): void {
         global $DB;
 
+        tralla_aviso_log($type, $channel, $recipient, $message, $status);
         $DB->insert('glpi_plugin_tralla_notifications', [
             'plugin_tralla_cards_id' => $cards_id,
             'type'                   => $type,

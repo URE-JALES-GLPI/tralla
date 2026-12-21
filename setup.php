@@ -8,6 +8,7 @@ use Glpi\Http\SessionManager;
 
 require_once __DIR__ . '/inc/compat.php';
 require_once __DIR__ . '/inc/helpers.php';
+require_once __DIR__ . '/inc/notificagl.php';
 
 define('PLUGIN_TRALLA_VERSION', '1.11.0');
 define('PLUGIN_TRALLA_MIN_GLPI', '12.0.0');
@@ -41,6 +42,8 @@ function plugin_init_tralla(): void
 
     $PLUGIN_HOOKS['config_page']['tralla'] = 'front/config.form.php';
     $PLUGIN_HOOKS['change_profile']['tralla'] = ['PluginTrallaProfile', 'changeProfile'];
+    // Avisos que aparecem na Central de Avisos (plugin notificagl), se ela estiver instalada.
+    $PLUGIN_HOOKS['notificagl_avisos']['tralla'] = 'tralla_notificagl_avisos';
 
     $base = __DIR__;
     $versioned = static function (string $relative) use ($base): string {

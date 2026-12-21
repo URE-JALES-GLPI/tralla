@@ -273,7 +273,9 @@ echo "<script>document.title = 'Tralla';</script>";
                         Notificar por WhatsApp
                     </label>
                     <?php require_once GLPI_ROOT . '/plugins/tralla/inc/cron.class.php'; $pausedUntil = PluginTrallaCron::pendingWhatsappPausedUntil(); ?>
-                    <?php if ($pausedUntil !== ''): ?>
+                    <?php if (tralla_notificagl_ativa()): ?>
+                        <p class="tralla-muted">Quais avisos saem, e por qual canal, se controla na <a href="<?= tralla_h($CFG_GLPI['root_doc'] . '/plugins/notificagl/front/central.php') ?>">Central de Avisos</a>.</p>
+                    <?php elseif ($pausedUntil !== ''): ?>
                         <p class="tralla-muted">Lembretes automáticos do Pendente por WhatsApp pausados até <?= date('d/m/Y', strtotime($pausedUntil)) ?>. Avisos de SLA e e-mails continuam.</p>
                     <?php endif; ?>
                     <?php if ($canUpdate): ?>
