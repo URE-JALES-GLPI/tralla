@@ -584,11 +584,14 @@
     var profileLayer = null;
     var profilePreviousFocus = null;
     var profileRequest = 0;
+    /** Fecha o card aberto por cima do perfil; null quando não há nenhum. */
+    var closeProfileCard = null;
 
     function closeUserProfile() {
         if (!profileLayer) { return; }
         profileLayer.remove();
         profileLayer = null;
+        closeProfileCard = null;
         if ((!boardModal || boardModal.hidden)
             && !(document.getElementById('tralla-modal-root') || {}).innerHTML) {
             document.body.classList.remove('tralla-modal-open');
@@ -599,7 +602,56 @@
         profilePreviousFocus = null;
     }
 
-    /** Cards de uma etapa no perfil do técnico; cada linha abre o card em outra aba. */
+    /**
+     * Abre o card por cima do perfil, no modo embed do quadro (serve para qualquer quadro, dentro ou fora do kanban).
+     * onClose roda quando o card fecha.
+     */
+    function openProfileCard(layer, link, onClose) {
+        if (closeProfileCard) { return; }
+        var holder = document.createElement('div');
+        holder.className = 'tralla-profile-card';
+        holder.innerHTML = '<span class="tralla-profile-card-loading" role="status">Abrindo o card…</span>';
+        var frame = document.createElement('iframe');
+        frame.title = 'Card';
+        frame.src = link.href + '&embed=1';
+        holder.appendChild(frame);
+        var close = function () {
+            if (closeProfileCard !== close) { return; }
+            closeProfileCard = null;
+            window.removeEventListener('message', onMessage);
+            holder.hidden = true;
+            // Um salvamento do card pode ainda estar a caminho.
+            window.setTimeout(function () { holder.remove(); }, 3000);
+            if (!document.contains(layer)) { return; }
+            link.focus();
+            window.setTimeout(onClose, 400);
+        };
+        var onMessage = function (event) {
+            if (event.origin !== window.location.origin || event.source !== frame.contentWindow) { return; }
+            var status = (event.data || {}).trallaEmbed;
+            if (status === 'opened') { holder.classList.add('is-ready'); frame.focus(); }
+            if (status === 'closed') { close(); }
+        };
+        frame.addEventListener('load', function () {
+            var page = null;
+            try { page = frame.contentDocument; } catch (error) { /* página de fora */ }
+            if (!page || !page.body || !page.body.classList.contains('tralla-embed')) {
+                // Sessão vencida ou card sem acesso: mostra a página inteira em outra aba.
+                close();
+                window.open(link.href, '_blank', 'noopener');
+                return;
+            }
+            // Links de dentro do card (assinatura, chamado) saem do quadro embutido.
+            var base = page.createElement('base');
+            base.target = '_top';
+            page.head.appendChild(base);
+        });
+        window.addEventListener('message', onMessage);
+        closeProfileCard = close;
+        layer.appendChild(holder);
+    }
+
+    /** Cards de uma etapa no perfil do técnico; cada linha abre o card por cima (Ctrl+clique: outra aba). */
     function userCardsHtml(cards, step, kanbanUrl) {
         var late = cards.filter(function (card) { return card.late; }).length;
         var html = '<header class="' + step[2] + '"><strong>' + dialogEscape(step[1]) + '</strong><span>'
@@ -611,8 +663,8 @@
         }
         return html + '<div class="tralla-user-cards-list">' + cards.map(function (card) {
             var state = card.late ? 'is-late' : (card.tag === 'Pausa' ? 'is-pause' : (card.tag ? 'is-ok' : ''));
-            return '<a class="' + state + '" title="Abrir o card em outra aba" href="'
-                + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '" target="_blank" rel="noopener">'
+            return '<a class="' + state + '" title="Abrir o card" href="'
+                + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '">'
                 + '<span class="tralla-user-cards-code"><b>#' + dialogEscape(String(card.code).replace(/^#/, '')) + '</b>'
                 + (card.priority ? '<span class="tralla-card-badge tralla-priority-badge is-' + dialogEscape(card.priority.toLowerCase()) + '">'
                     + dialogEscape(card.priority) + '</span>' : '') + '</span>'
@@ -711,6 +763,29 @@
             layer.querySelectorAll('[data-user-list]').forEach(function (button) {
                 button.addEventListener('click', function () { showCards(button.dataset.userList); });
             });
+            // Depois de mexer no card, as contagens e a lista são buscadas de novo.
+            var reload = async function () {
+                try {
+                    var fresh = await (await fetch(ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' })).json();
+                    if (!fresh.ok || layer !== profileLayer) { return; }
+                    user.cards = fresh.user.cards;
+                    layer.querySelectorAll('[data-user-list]').forEach(function (button) {
+                        button.querySelector('strong').textContent = Number((fresh.user.stats || {})[button.dataset.userList] || 0);
+                    });
+                    var list = layer.querySelector('.tralla-user-cards-list');
+                    var scroll = list ? list.scrollTop : 0;
+                    var selected = layer.querySelector('[data-user-list].is-selected');
+                    if (selected) { showCards(selected.dataset.userList); }
+                    list = layer.querySelector('.tralla-user-cards-list');
+                    if (list) { list.scrollTop = scroll; }
+                } catch (error) { /* a lista anterior continua na tela */ }
+            };
+            layer.querySelector('[data-user-cards]').addEventListener('click', function (event) {
+                var link = event.target.closest('a[href]');
+                if (!link || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+                event.preventDefault();
+                openProfileCard(layer, link, reload);
+            });
             showCards(stage);
         } catch (error) {
             window.alert(error.message || 'Não foi possível abrir o perfil.');
@@ -793,6 +868,7 @@
         if (event.key === 'Escape' && profileLayer) {
             event.preventDefault();
             event.stopImmediatePropagation();
+            if (closeProfileCard) { closeProfileCard(); return; }
             closeUserProfile();
         }
     }, true);
@@ -7918,7 +7994,13 @@
     // Link direto para um card (ex.: aberto pelo WhatsApp): kanban.php?boards_id=X&card=Y
     var linkedCardId = Number(new URLSearchParams(window.location.search).get('card') || 0);
     if (linkedCardId > 0) {
-        openCard(linkedCardId);
+        openCard(linkedCardId).then(function (opened) {
+            if (!document.body.classList.contains('tralla-embed') || window.parent === window) { return; }
+            // Sem o card não há o que mostrar: avisa quem embutiu, com tempo de ler o erro.
+            window.setTimeout(function () {
+                window.parent.postMessage({ trallaEmbed: opened === false ? 'closed' : 'opened' }, window.location.origin);
+            }, opened === false ? 3000 : 0);
+        });
     }
 })();
 

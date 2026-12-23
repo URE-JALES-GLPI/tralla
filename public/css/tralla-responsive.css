@@ -373,7 +373,11 @@
 .tralla-user-profile-stats > button.is-selected { border-color: currentColor; outline: 0; }
 .tralla-user-profile-stats > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .tralla-user-profile.has-cards .tralla-user-profile-stats { gap: 12px; }
-.tralla-user-profile-layer:has(.has-cards) { align-items: flex-start; padding-top: 6vh; }
+.tralla-profile-card { inset: 0; position: absolute; z-index: 2; }
+.tralla-profile-card[hidden] { display: none; }
+.tralla-profile-card iframe { background: transparent; border: 0; height: 100%; left: 0; position: absolute; top: 0; width: 100%; }
+.tralla-profile-card-loading { background: var(--tr-surface); border-radius: 999px; box-shadow: 0 8px 24px rgba(15, 23, 42, .3); color: var(--tr-text); font-size: 14px; font-weight: 600; left: 50%; padding: 10px 18px; position: absolute; top: 50%; transform: translate(-50%, -50%); }
+.tralla-profile-card.is-ready .tralla-profile-card-loading { display: none; }
 .tralla-user-profile.has-cards { display: flex; flex-direction: column; max-height: 88vh; max-width: 760px; padding: 32px; }
 .tralla-user-profile.has-cards > * { flex: 0 0 auto; }
 .tralla-user-profile.has-cards > .tralla-user-cards { flex: 0 1 auto; min-height: 0; }
