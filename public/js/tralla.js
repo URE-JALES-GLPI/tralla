@@ -614,6 +614,8 @@
         body.set('action', 'user_profile');
         body.set('users_id', String(usersId));
         body.set('_glpi_csrf_token', csrf || '');
+        var period = trigger.closest('[data-dash-current]');
+        if (period) { body.set('month', period.dataset.dashCurrent); }
         try {
             var response = await fetch(ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' });
             var result = await response.json();
@@ -645,7 +647,8 @@
                 + photo + '</button><div><h2>' + dialogEscape(user.name) + '</h2>'
                 + (user.email ? '<p>' + dialogEscape(user.email) + '</p>' : '')
                 + '<small>Usuário GLPI #' + Number(user.id) + '</small></div></div>'
-                + '<h3>Manutenções</h3><p class="tralla-user-profile-caption">Quadros de manutenção aos quais você tem acesso</p>'
+                + '<h3>Manutenções</h3><p class="tralla-user-profile-caption">Quadros de manutenção aos quais você tem acesso'
+                + (period ? ' · ' + dialogEscape(period.dataset.dashLabel) : '') + '</p>'
                 + '<div class="tralla-user-profile-stats" data-user-prio-toggle title="Clique 2 vezes para ver as prioridades">' + steps.map(function (step) {
                     return '<div class="' + step[2] + (stage === step[0] ? ' is-selected' : '') + '"><span>'
                         + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></div>';
@@ -681,6 +684,21 @@
             profileLayer.classList.toggle('is-photo-expanded');
             photo.setAttribute('aria-label', profileLayer.classList.contains('is-photo-expanded') ? 'Reduzir foto' : 'Ampliar foto');
         }
+    });
+    // Painel dos técnicos na página dos quadros: trocar o mês recarrega a página (no quadro, só a janela).
+    function goToDashMonth(element, month) {
+        if (!month || element.closest('.tralla-tech-layer')) { return; }
+        var url = new URL(window.location.href);
+        url.searchParams.set('month', month);
+        window.location.assign(url.toString());
+    }
+    document.addEventListener('change', function (event) {
+        var select = event.target.closest('[data-dash-month]');
+        if (select) { goToDashMonth(select, select.value); }
+    });
+    document.addEventListener('click', function (event) {
+        var arrow = event.target.closest('[data-dash-go]');
+        if (arrow) { goToDashMonth(arrow, arrow.dataset.dashGo); }
     });
     // Duplo clique nos números do perfil: mostra/oculta P1–P4 do técnico.
     document.addEventListener('dblclick', function (event) {
@@ -4154,24 +4172,29 @@
     }
 
     /* Painel dos técnicos dentro do quadro (só aprovadores). */
+    async function fetchTechnicianDashboard(month) {
+        var formData = new FormData();
+        formData.set('action', 'technician_dashboard');
+        formData.set('boards_id', String(state.board ? state.board.id : 0));
+        formData.set('month', month || '');
+        formData.set('_glpi_csrf_token', state.csrf || '');
+        var response = await fetch(state.urls.ajax, {
+            method: 'POST', body: formData, credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        var result = await response.json();
+        if (!response.ok || !result.ok) {
+            throw new Error(result.error || result.message || 'Não foi possível abrir o painel.');
+        }
+        return String(result.html || '');
+    }
+
     async function openTechnicianDashboard(button) {
         if (document.querySelector('.tralla-tech-layer')) { return; }
         setBusy(button, true);
         var html = '';
         try {
-            var formData = new FormData();
-            formData.set('action', 'technician_dashboard');
-            formData.set('boards_id', String(state.board ? state.board.id : 0));
-            formData.set('_glpi_csrf_token', state.csrf || '');
-            var response = await fetch(state.urls.ajax, {
-                method: 'POST', body: formData, credentials: 'same-origin',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            });
-            var result = await response.json();
-            if (!response.ok || !result.ok) {
-                throw new Error(result.error || result.message || 'Não foi possível abrir o painel.');
-            }
-            html = String(result.html || '');
+            html = await fetchTechnicianDashboard('');
         } catch (error) {
             toast(error.message, 'error');
             return;
@@ -4203,14 +4226,43 @@
                 close();
             }
         }
-        layer.querySelectorAll('[data-p5-copy]').forEach(function (chip) {
-            chip.addEventListener('click', function () { copyP5Report(layer); });
-            chip.addEventListener('keydown', function (event) {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    copyP5Report(layer);
-                }
-            });
+        // O conteúdo é trocado a cada mês, então os cliques são tratados no corpo da janela.
+        var techBody = layer.querySelector('.tralla-tech-body');
+        var monthRequest = 0;
+        async function showMonth(month) {
+            if (!month) { return; }
+            var requestId = ++monthRequest;
+            techBody.style.opacity = '0.5';
+            try {
+                var monthHtml = await fetchTechnicianDashboard(month);
+                if (requestId !== monthRequest) { return; }
+                techBody.innerHTML = monthHtml;
+                var select = techBody.querySelector('[data-dash-month]');
+                if (select) { select.focus(); }
+            } catch (error) {
+                if (requestId !== monthRequest) { return; }
+                // O seletor volta para o mês que está na tela.
+                var shown = techBody.querySelector('[data-dash-current]');
+                var picker = techBody.querySelector('[data-dash-month]');
+                if (shown && picker) { picker.value = shown.dataset.dashCurrent; }
+                toast(error.message, 'error');
+            } finally {
+                if (requestId === monthRequest) { techBody.style.opacity = ''; }
+            }
+        }
+        techBody.addEventListener('change', function (event) {
+            if (event.target.closest('[data-dash-month]')) { showMonth(event.target.value); }
+        });
+        techBody.addEventListener('click', function (event) {
+            var arrow = event.target.closest('[data-dash-go]');
+            if (arrow) { showMonth(arrow.dataset.dashGo); return; }
+            if (event.target.closest('[data-p5-copy]')) { copyP5Report(layer); }
+        });
+        techBody.addEventListener('keydown', function (event) {
+            if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('[data-p5-copy]')) {
+                event.preventDefault();
+                copyP5Report(layer);
+            }
         });
         bindBackdropDismiss(layer.querySelector('[data-tech-backdrop]'), close);
         layer.querySelector('[data-tech-close]').addEventListener('click', close);

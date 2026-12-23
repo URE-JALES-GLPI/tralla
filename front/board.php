@@ -24,7 +24,7 @@ $boardGroups = array_merge(
     $organization['groups']
 );
 
-$dashboard = PluginTrallaBoard::getTechnicianDashboard();
+$dashboard = PluginTrallaBoard::getTechnicianDashboard(is_string($_GET['month'] ?? null) ? $_GET['month'] : '');
 
 Html::header('Tralla', $_SERVER['PHP_SELF'], 'tools', 'PluginTrallaBoard');
 echo "<script>document.title = 'Tralla';</script>";

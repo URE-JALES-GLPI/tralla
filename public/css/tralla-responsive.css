@@ -320,3 +320,17 @@
     padding: 0;
     text-align: left;
 }
+
+/* Painel dos técnicos: mês da contagem e soma de todos os técnicos */
+.tralla-dash-period { align-items: center; display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: space-between; margin-bottom: 14px; }
+.tralla-dash-period-pick { align-items: center; display: flex; gap: 6px; }
+.tralla-dash-period-pick select { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 8px; color: var(--tr-text); font-size: 14px; font-weight: 600; min-height: 36px; min-width: 190px; padding: 6px 10px; }
+.tralla-dash-period-pick button:disabled { cursor: default; opacity: .35; }
+.tralla-dash-team { align-items: center; color: var(--tr-text-soft); display: flex; flex-wrap: wrap; font-size: 12.5px; gap: 6px 14px; }
+.tralla-dash-team strong { color: var(--tr-text); }
+.tralla-dash-team b { font-size: 16px; font-variant-numeric: tabular-nums; margin-left: 2px; }
+.tralla-dash-team .is-pending b { color: var(--tr-warning); }
+.tralla-dash-team .is-progress b, .tralla-dash-team .is-total b { color: var(--tr-primary); }
+.tralla-dash-team .is-withdrawal b { color: var(--tr-purple); }
+.tralla-dash-team .is-done b { color: var(--tr-success); }
+.tralla-user-dash .tralla-user-dash-card dl.is-closed-month { grid-template-columns: minmax(0, 1fr); }

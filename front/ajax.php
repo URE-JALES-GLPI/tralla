@@ -95,6 +95,9 @@ try {
                     $maintenanceBoardIds[] = (int) $visibleBoard['id'];
                 }
             }
+            // Só o painel dos técnicos manda o mês; o perfil aberto pelo card mostra a contagem geral.
+            $profileMonth = tralla_post_string('month') !== ''
+                ? PluginTrallaBoard::dashboardMonth(tralla_post_string('month')) : null;
             $email = '';
             foreach ($DB->request([
                 'SELECT' => ['email'], 'FROM' => 'glpi_useremails',
@@ -107,8 +110,8 @@ try {
                 'name' => $profile['name'],
                 'email' => $email,
                 'picture_url' => $profile['picture_url'],
-                'stats' => PluginTrallaBoard::getUserMaintenanceStats($profileUserId, $maintenanceBoardIds),
-                'priorities' => PluginTrallaBoard::getUserPriorityTotals($profileUserId, $maintenanceBoardIds),
+                'stats' => PluginTrallaBoard::getUserMaintenanceStats($profileUserId, $maintenanceBoardIds, $profileMonth),
+                'priorities' => PluginTrallaBoard::getUserPriorityTotals($profileUserId, $maintenanceBoardIds, $profileMonth),
             ]]);
 
         case 'technician_dashboard':
@@ -118,7 +121,7 @@ try {
                 throw new RuntimeException('Só aprovadores veem o painel dos técnicos.');
             }
             tralla_json(['ok' => true, 'html' => PluginTrallaBoard::renderUserDashboard(
-                PluginTrallaBoard::getTechnicianDashboard()
+                PluginTrallaBoard::getTechnicianDashboard(tralla_post_string('month'))
             )]);
 
         case 'board_group_create':

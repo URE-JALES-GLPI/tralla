@@ -466,9 +466,99 @@ class PluginTrallaBoard extends CommonDBTM
         'gabriel.nsiqueira@apoiofde.sp.gov.br',
     ];
 
-    /** Painel de técnicos (Pendente / Em andamento / Retirada / Concluído) nos quadros de manutenção visíveis. */
-    public static function getTechnicianDashboard(): array
+    /** Valor do seletor de mês que soma todos os meses. */
+    public const DASHBOARD_ALL = 'todos';
+
+    /** Mês pedido no painel ('AAAA-MM' ou DASHBOARD_ALL); qualquer outra coisa vira o mês atual. */
+    public static function dashboardMonth(string $month): string
     {
+        $current = substr(tralla_now(), 0, 7);
+        if ($month === self::DASHBOARD_ALL) {
+            return $month;
+        }
+
+        return preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', $month) && $month <= $current ? $month : $current;
+    }
+
+    /** 'dezembro de 2026' ou 'todos os meses'. */
+    public static function dashboardMonthLabel(string $month): string
+    {
+        if ($month === self::DASHBOARD_ALL) {
+            return 'todos os meses';
+        }
+        $names = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
+            'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+        return $names[(int) substr($month, 5, 2) - 1] . ' de ' . substr($month, 0, 4);
+    }
+
+    /**
+     * Pendente, em andamento e retirada são a situação de agora: contam no mês atual e na soma de todos,
+     * nunca num mês que já fechou. $month null = contagem geral, sem mês.
+     */
+    private static function monthHasOpenCards(?string $month): bool
+    {
+        return $month === null || $month === self::DASHBOARD_ALL || $month === substr(tralla_now(), 0, 7);
+    }
+
+    /** Quando o card (apelido c) entrou em Concluído. */
+    private const DONE_DATE = 'COALESCE(c.`date_withdrawn`, c.`date_approved`, c.`date_finalized`, c.`date_mod`)';
+
+    /** Quando a pausa (apelido a) foi aprovada; o date_mod muda se os códigos forem corrigidos depois. */
+    private const PAUSE_DATE = "COALESCE((SELECT MIN(h.`date_creation`) FROM `glpi_plugin_tralla_history` AS h
+        WHERE h.`plugin_tralla_cards_id` = a.`id` AND h.`action` = 'approval_approved'), a.`date_mod`)";
+
+    /** " AND <data> dentro do mês"; vazio quando a contagem não é de um mês só. */
+    private static function monthCondition(string $dateSql, ?string $month): string
+    {
+        if ($month === null || $month === self::DASHBOARD_ALL) {
+            return '';
+        }
+        $from = self::dashboardMonth($month) . '-01';
+        $until = date('Y-m-d', (int) strtotime($from . ' +1 month'));
+
+        return " AND {$dateSql} >= '{$from} 00:00:00' AND {$dateSql} < '{$until} 00:00:00'";
+    }
+
+    /** Meses com algo concluído pelos técnicos, do mais novo ao mais antigo; o atual sempre entra. @return string[] */
+    private static function getDashboardMonths(array $technicianIds, array $boardIds): array
+    {
+        global $DB;
+
+        $months = [substr(tralla_now(), 0, 7) => true];
+        if ($technicianIds !== [] && $boardIds !== []) {
+            $technicians = implode(',', array_map('intval', $technicianIds));
+            $boards = implode(',', array_map('intval', $boardIds));
+            $rows = $DB->doQuery(
+                "SELECT DISTINCT DATE_FORMAT(" . self::DONE_DATE . ", '%Y-%m') AS `month`
+                 FROM `glpi_plugin_tralla_cards` AS c
+                 WHERE c.`plugin_tralla_boards_id` IN ({$boards}) AND c.`stage` = 1 AND c.`is_deleted` = 0
+                   AND c.`status` = 'done' AND c.`technician_id` IN ({$technicians})
+                 UNION
+                 SELECT DISTINCT DATE_FORMAT(" . self::PAUSE_DATE . ", '%Y-%m') AS `month`
+                 FROM `glpi_plugin_tralla_cards` AS a
+                 INNER JOIN `glpi_plugin_tralla_cards` AS p ON p.`id` = a.`parent_cards_id`
+                 WHERE a.`plugin_tralla_boards_id` IN ({$boards}) AND a.`stage` = 2 AND a.`approval_kind` = 'pause'
+                   AND a.`status` = 'approved' AND a.`technician_id` IN ({$technicians}) AND p.`is_deleted` = 0"
+            );
+            while ($row = $rows->fetch_assoc()) {
+                if ((string) $row['month'] !== '') {
+                    $months[(string) $row['month']] = true;
+                }
+            }
+        }
+        krsort($months);
+
+        return array_map('strval', array_keys($months));
+    }
+
+    /**
+     * Painel de técnicos (Pendente / Em andamento / Retirada / Concluído) nos quadros de manutenção visíveis.
+     * O concluído conta no mês em que o card foi concluído; vazio = mês atual.
+     */
+    public static function getTechnicianDashboard(string $month = ''): array
+    {
+        $month = self::dashboardMonth($month);
         $maintenanceBoardIds = [];
         foreach (self::getVisibleBoards(true) as $visibleBoard) {
             if ((string) $visibleBoard['type'] === 'maintenance') {
@@ -476,25 +566,35 @@ class PluginTrallaBoard extends CommonDBTM
             }
         }
 
-        $people = self::getUserMaintenanceSummary(self::DASHBOARD_EMAILS, $maintenanceBoardIds);
+        $people = self::getUserMaintenanceSummary(self::DASHBOARD_EMAILS, $maintenanceBoardIds, $month);
         $technicianIds = array_filter(array_column($people, 'users_id'));
 
         // Prioridades por técnico: mesma consulta do total global, filtrada por um técnico.
         foreach ($people as $i => $person) {
             $people[$i]['priorities'] = (int) $person['users_id'] > 0
-                ? self::getDashboardPriorityTotals([(int) $person['users_id']], $maintenanceBoardIds)
-                : array_fill_keys(tralla_dashboard_priorities(), 0);
+                ? self::getDashboardPriorityTotals([(int) $person['users_id']], $maintenanceBoardIds, $month)
+                : array_fill_keys(array_keys(tralla_priorities()), 0);
             $people[$i]['p5_calls'] = self::getP5Calls((int) $person['users_id'], $maintenanceBoardIds);
         }
 
-        $stalled = self::getStalledHighPriority($technicianIds, $maintenanceBoardIds);
+        $hasOpen = self::monthHasOpenCards($month);
+        $stalled = $hasOpen ? self::getStalledHighPriority($technicianIds, $maintenanceBoardIds) : [];
         foreach ($people as $i => $person) {
             $people[$i]['stalled'] = $stalled[(int) $person['users_id']] ?? ['count' => 0, 'days' => 0];
         }
 
+        // A P5 aparece no período de inventário ou quando o mês visto tem algum card dela.
+        $priorities = self::getDashboardPriorityTotals($technicianIds, $maintenanceBoardIds, $month);
+        if (tralla_p5_period_at() === null && (int) ($priorities['P5'] ?? 0) === 0) {
+            unset($priorities['P5']);
+        }
+
         return [
             'people' => $people,
-            'priorities' => self::getDashboardPriorityTotals($technicianIds, $maintenanceBoardIds),
+            'priorities' => $priorities,
+            'month' => $month,
+            'months' => self::getDashboardMonths($technicianIds, $maintenanceBoardIds),
+            'has_open' => $hasOpen,
         ];
     }
 
@@ -539,28 +639,34 @@ class PluginTrallaBoard extends CommonDBTM
 
     /** Conta os cards do painel por prioridade, incluindo os que geraram créditos de pausa. */
     /** Prioridades (P1..P4) dos cards de um usuário nos quadros de manutenção (perfil do técnico). */
-    public static function getUserPriorityTotals(int $usersId, array $boardIds): array
+    public static function getUserPriorityTotals(int $usersId, array $boardIds, ?string $month = null): array
     {
-        return self::getDashboardPriorityTotals([$usersId], $boardIds);
+        $totals = self::getDashboardPriorityTotals([$usersId], $boardIds, $month);
+        if (tralla_p5_period_at() === null && (int) ($totals['P5'] ?? 0) === 0) {
+            unset($totals['P5']);
+        }
+
+        return $totals;
     }
 
-    private static function getDashboardPriorityTotals(array $technicianIds, array $boardIds): array
+    /** Com $month a P5 segue o mês, como as outras; sem ele, só a do período de inventário aberto. */
+    private static function getDashboardPriorityTotals(array $technicianIds, array $boardIds, ?string $month = null): array
     {
         global $DB;
 
-        $keys = tralla_dashboard_priorities();
+        $keys = $month === null ? tralla_dashboard_priorities() : array_keys(tralla_priorities());
         $totals = array_fill_keys($keys, 0);
         if ($technicianIds === [] || $boardIds === []) {
             return $totals;
         }
 
         $inList = "'" . implode("', '", array_filter($keys, static fn (string $key): bool => $key !== 'P5')) . "'";
-        $p5 = self::p5PeriodCondition();
+        $p5 = $month === null ? self::p5PeriodCondition() : '1 = 1';
         $rows = $DB->doQuery(
             "SELECT c.`priority`, COUNT(*) AS `total`
              FROM `glpi_plugin_tralla_cards` AS c
              WHERE (c.`priority` IN ({$inList})" . ($p5 !== '' ? " OR (c.`priority` = 'P5' AND {$p5})" : '') . ")
-               AND " . self::dashboardCardCondition($technicianIds, $boardIds) . "
+               AND " . self::dashboardCardCondition($technicianIds, $boardIds, $month) . "
              GROUP BY c.`priority`"
         );
         while ($row = $rows->fetch_assoc()) {
@@ -615,25 +721,28 @@ class PluginTrallaBoard extends CommonDBTM
     }
 
     /** Cards que contam para os técnicos no painel (pendente, em andamento, retirada, concluído e pausas aprovadas). */
-    private static function dashboardCardCondition(array $technicianIds, array $boardIds): string
+    private static function dashboardCardCondition(array $technicianIds, array $boardIds, ?string $month = null): string
     {
+        $open = self::monthHasOpenCards($month) ? '1 = 1' : '1 = 0';
+        $doneInMonth = self::monthCondition(self::DONE_DATE, $month);
+        $pausedInMonth = self::monthCondition(self::PAUSE_DATE, $month);
         $technicians = implode(',', array_map('intval', $technicianIds));
         $boards = implode(',', array_map('intval', $boardIds));
 
         return "c.`plugin_tralla_boards_id` IN ({$boards})
                AND c.`stage` = 1 AND c.`is_deleted` = 0 AND c.`is_draft` = 0
                AND (
-                   (c.`status` = 'pending' AND c.`is_archived` = 0
+                   ({$open} AND c.`status` = 'pending' AND c.`is_archived` = 0
                     AND c.`technician_id` = 0 AND c.`users_id` IN ({$technicians}))
-                   OR (c.`status` IN ('in_progress', 'withdrawal') AND c.`is_archived` = 0
+                   OR ({$open} AND c.`status` IN ('in_progress', 'withdrawal') AND c.`is_archived` = 0
                        AND c.`is_paused` = 0 AND c.`technician_id` IN ({$technicians}))
-                   OR (c.`status` = 'done' AND c.`technician_id` IN ({$technicians}))
+                   OR (c.`status` = 'done' AND c.`technician_id` IN ({$technicians}){$doneInMonth})
                    OR EXISTS (
                        SELECT 1 FROM `glpi_plugin_tralla_cards` AS a
                        WHERE a.`parent_cards_id` = c.`id`
                          AND a.`stage` = 2 AND a.`approval_kind` = 'pause' AND a.`status` = 'approved'
                          AND a.`technician_id` IN ({$technicians})
-                         AND a.`plugin_tralla_boards_id` IN ({$boards})
+                         AND a.`plugin_tralla_boards_id` IN ({$boards}){$pausedInMonth}
                    )
                )";
     }
@@ -646,8 +755,48 @@ class PluginTrallaBoard extends CommonDBTM
         if ($dashboard['people'] === []) {
             return '';
         }
+        $month = (string) $dashboard['month'];
+        $monthLabel = self::dashboardMonthLabel($month);
+        $hasOpen = !empty($dashboard['has_open']);
+        // Ordem do seletor: do mais novo ao mais antigo e, por fim, a soma. As setas andam só entre os meses.
+        $position = array_search($month, $dashboard['months'], true);
+        if ($position === false && $month !== self::DASHBOARD_ALL) {
+            $dashboard['months'][] = $month;
+            rsort($dashboard['months']);
+            $position = array_search($month, $dashboard['months'], true);
+        }
+        $older = $position === false ? '' : (string) ($dashboard['months'][$position + 1] ?? '');
+        $newer = $position === false ? '' : (string) ($dashboard['months'][$position - 1] ?? '');
+        $team = ['pending' => 0, 'in_progress' => 0, 'withdrawal' => 0, 'done' => 0];
+        foreach ($dashboard['people'] as $person) {
+            foreach ($team as $stage => $sum) {
+                $team[$stage] = $sum + (int) $person[$stage];
+            }
+        }
         ob_start();
         ?>
+    <div class="tralla-dash-period">
+        <div class="tralla-dash-period-pick">
+            <button type="button" class="tralla-icon-btn" data-dash-go="<?= tralla_h($older) ?>" title="Mês anterior" aria-label="Mês anterior" <?= $older === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+            <select data-dash-month aria-label="Mês da contagem">
+                <?php foreach ($dashboard['months'] as $option): ?>
+                    <option value="<?= tralla_h($option) ?>" <?= $option === $month ? 'selected' : '' ?>><?= tralla_h(mb_convert_case(mb_substr(self::dashboardMonthLabel($option), 0, 1), MB_CASE_UPPER) . mb_substr(self::dashboardMonthLabel($option), 1)) ?></option>
+                <?php endforeach; ?>
+                <option value="<?= tralla_h(self::DASHBOARD_ALL) ?>" <?= $month === self::DASHBOARD_ALL ? 'selected' : '' ?>>Todos os meses</option>
+            </select>
+            <button type="button" class="tralla-icon-btn" data-dash-go="<?= tralla_h($newer) ?>" title="Próximo mês" aria-label="Próximo mês" <?= $newer === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+        </div>
+        <div class="tralla-dash-team" aria-label="Soma de todos os técnicos em <?= tralla_h($monthLabel) ?>">
+            <strong>Todos os técnicos</strong>
+            <?php if ($hasOpen): ?>
+                <span class="is-pending">Pendente <b><?= $team['pending'] ?></b></span>
+                <span class="is-progress">Em andamento <b><?= $team['in_progress'] ?></b></span>
+                <span class="is-withdrawal">Retirada <b><?= $team['withdrawal'] ?></b></span>
+            <?php endif; ?>
+            <span class="is-done">Concluído <b><?= $team['done'] ?></b></span>
+            <?php if ($hasOpen): ?><span class="is-total">Total <b><?= array_sum($team) ?></b></span><?php endif; ?>
+        </div>
+    </div>
         <?php
         // Mensagem do grupo com os chamados P5 (inventário) de cada técnico; só o painel dos técnicos traz a lista.
         $p5Report = [];
@@ -661,7 +810,7 @@ class PluginTrallaBoard extends CommonDBTM
             }
         }
         ?>
-    <section class="tralla-user-dash" aria-label="Manutenções por usuário"<?php if ($p5Report !== []): ?>
+    <section class="tralla-user-dash" aria-label="Manutenções por usuário" data-dash-current="<?= tralla_h($month) ?>" data-dash-label="<?= tralla_h($monthLabel) ?>"<?php if ($p5Report !== []): ?>
              data-p5-report="<?= tralla_h((string) json_encode($p5Report, JSON_UNESCAPED_UNICODE)) ?>"<?php endif; ?><?php if ($ajaxUrl !== ''): ?>
              data-user-profile-ajax="<?= tralla_h($ajaxUrl) ?>"
              data-user-profile-csrf="<?= tralla_h($csrf) ?>"<?php endif; ?>>
@@ -687,10 +836,12 @@ class PluginTrallaBoard extends CommonDBTM
                 <?php if ((int) $person['users_id'] === 0): ?>
                     <p class="tralla-user-dash-missing">Usuário não encontrado no GLPI.</p>
                 <?php else: ?>
-                    <dl>
+                    <dl<?= $hasOpen ? '' : ' class="is-closed-month"' ?>>
+                        <?php if ($hasOpen): ?>
                         <div class="is-pending"><dt><button type="button" data-user-profile="<?= (int) $person['users_id'] ?>" data-user-stage="pending">Pendente <b><?= (int) $person['pending'] ?></b></button></dt></div>
                         <div class="is-progress"><dt><button type="button" data-user-profile="<?= (int) $person['users_id'] ?>" data-user-stage="in_progress">Em andamento <b><?= (int) $person['in_progress'] ?></b></button></dt></div>
                         <div class="is-withdrawal"><dt><button type="button" data-user-profile="<?= (int) $person['users_id'] ?>" data-user-stage="withdrawal">Retirada <b><?= (int) $person['withdrawal'] ?></b></button></dt></div>
+                        <?php endif; ?>
                         <div class="is-done"><dt><button type="button" data-user-profile="<?= (int) $person['users_id'] ?>" data-user-stage="done">Concluído <b><?= (int) $person['done'] ?></b></button></dt></div>
                     </dl>
                     <?php if ((int) ($person['stalled']['count'] ?? 0) > 0): ?>
@@ -701,7 +852,7 @@ class PluginTrallaBoard extends CommonDBTM
                         </p>
                     <?php endif; ?>
                     <div class="tralla-user-dash-prio" aria-label="Chamados por prioridade">
-                        <?php foreach (tralla_dashboard_priorities() as $priority): ?>
+                        <?php foreach (array_keys($dashboard['priorities']) as $priority): ?>
                             <?php if ($priority === 'P5' && $p5Report !== []): ?>
                             <span title="Copiar a mensagem dos chamados de inventário (P5)" role="button" tabindex="0" data-p5-copy style="cursor:pointer">
                             <?php else: ?>
@@ -783,7 +934,7 @@ class PluginTrallaBoard extends CommonDBTM
      * @param int[]    $boardIds Quadros de manutenção visíveis ao usuário logado.
      * @return array<int, array{email:string, users_id:int, name:string, pending:int, in_progress:int, withdrawal:int, done:int}>
      */
-    public static function getUserMaintenanceSummary(array $emails, array $boardIds): array
+    public static function getUserMaintenanceSummary(array $emails, array $boardIds, ?string $month = null): array
     {
         global $DB;
 
@@ -824,7 +975,7 @@ class PluginTrallaBoard extends CommonDBTM
                 'done'        => 0,
             ];
 
-            $item = array_merge($item, self::getUserMaintenanceStats($usersId, $boardIds));
+            $item = array_merge($item, self::getUserMaintenanceStats($usersId, $boardIds, $month));
 
             $summary[$email] = $item;
         }
@@ -832,9 +983,14 @@ class PluginTrallaBoard extends CommonDBTM
         return array_values($summary);
     }
 
-    /** @param int[] $boardIds */
-    public static function getUserMaintenanceStats(int $usersId, array $boardIds): array
+    /**
+     * Sem $month conta tudo; com um mês, o concluído é só o daquele mês.
+     * @param int[] $boardIds
+     */
+    public static function getUserMaintenanceStats(int $usersId, array $boardIds, ?string $month = null): array
     {
+        global $DB;
+
         $stats = ['pending' => 0, 'in_progress' => 0, 'withdrawal' => 0, 'done' => 0];
         if ($usersId <= 0 || $boardIds === []) {
             return $stats;
@@ -845,18 +1001,25 @@ class PluginTrallaBoard extends CommonDBTM
             'stage'                   => 1,
             'is_deleted'              => 0,
         ];
-        $stats['pending'] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
-            'status' => 'pending', 'is_archived' => 0, 'technician_id' => 0, 'users_id' => $usersId,
-        ]);
-        // Card pausado não está mais "em andamento" para o técnico: a pausa já conta como concluído.
-        foreach (['in_progress', 'withdrawal'] as $status) {
-            $stats[$status] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
-                'status' => $status, 'is_archived' => 0, 'is_paused' => 0, 'technician_id' => $usersId,
+        if (self::monthHasOpenCards($month)) {
+            $stats['pending'] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
+                'status' => 'pending', 'is_archived' => 0, 'technician_id' => 0, 'users_id' => $usersId,
             ]);
+            // Card pausado não está mais "em andamento" para o técnico: a pausa já conta como concluído.
+            foreach (['in_progress', 'withdrawal'] as $status) {
+                $stats[$status] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
+                    'status' => $status, 'is_archived' => 0, 'is_paused' => 0, 'technician_id' => $usersId,
+                ]);
+            }
         }
-        $stats['done'] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
-            'status' => 'done', 'technician_id' => $usersId,
-        ]) + self::countPauseCredits($usersId, $boardIds);
+        $boards = implode(',', array_map('intval', $boardIds));
+        $row = $DB->doQuery(
+            "SELECT COUNT(*) AS `total` FROM `glpi_plugin_tralla_cards` AS c
+             WHERE c.`plugin_tralla_boards_id` IN ({$boards}) AND c.`stage` = 1 AND c.`is_deleted` = 0
+               AND c.`status` = 'done' AND c.`technician_id` = " . (int) $usersId
+            . self::monthCondition(self::DONE_DATE, $month)
+        )->fetch_assoc();
+        $stats['done'] = (int) ($row['total'] ?? 0) + self::countPauseCredits($usersId, $boardIds, $month);
 
         return $stats;
     }
@@ -868,7 +1031,7 @@ class PluginTrallaBoard extends CommonDBTM
      *
      * @param int[] $boardIds
      */
-    private static function countPauseCredits(int $usersId, array $boardIds): int
+    private static function countPauseCredits(int $usersId, array $boardIds, ?string $month = null): int
     {
         global $DB;
 
@@ -883,7 +1046,7 @@ class PluginTrallaBoard extends CommonDBTM
              WHERE a.`stage` = 2 AND a.`approval_kind` = 'pause' AND a.`status` = 'approved'
                AND a.`technician_id` = " . (int) $usersId . "
                AND a.`plugin_tralla_boards_id` IN ({$ids})
-               AND p.`is_deleted` = 0"
+               AND p.`is_deleted` = 0" . self::monthCondition(self::PAUSE_DATE, $month)
         )->fetch_assoc();
 
         return (int) ($row['total'] ?? 0);
