@@ -82,7 +82,27 @@ class PluginTrallaBoardUser
         return $members;
     }
 
+    /** Respostas guardadas enquanto um quadro é montado; null = consulta sempre. */
+    private static ?array $remembered = null;
+
+    /** Liga só em volta de uma leitura longa: dentro dela o papel e a aprovação não mudam. */
+    public static function remember(bool $on): void
+    {
+        self::$remembered = $on ? [] : null;
+    }
+
     public static function getRole(int $boardId, int $userId): string
+    {
+        $key = 'role:' . $boardId . ':' . $userId;
+        $role = self::$remembered[$key] ?? self::readRole($boardId, $userId);
+        if (self::$remembered !== null) {
+            self::$remembered[$key] = $role;
+        }
+
+        return $role;
+    }
+
+    private static function readRole(int $boardId, int $userId): string
     {
         global $DB;
 
@@ -100,6 +120,17 @@ class PluginTrallaBoardUser
     }
 
     public static function isApprover(int $boardId, int $userId): bool
+    {
+        $key = 'approver:' . $boardId . ':' . $userId;
+        $approver = self::$remembered[$key] ?? self::readApprover($boardId, $userId);
+        if (self::$remembered !== null) {
+            self::$remembered[$key] = $approver;
+        }
+
+        return $approver;
+    }
+
+    private static function readApprover(int $boardId, int $userId): bool
     {
         global $DB;
 

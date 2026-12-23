@@ -230,6 +230,7 @@ class PluginTrallaCard extends CommonDBTM
             }
         }
 
+        PluginTrallaBoardUser::remember(true);
         foreach ($cards as &$card) {
             $machineCardId = ((int) $card['stage'] === 2 && (int) $card['parent_cards_id'] > 0)
                 ? (int) $card['parent_cards_id']
@@ -312,6 +313,7 @@ class PluginTrallaCard extends CommonDBTM
             }
         }
         unset($card);
+        PluginTrallaBoardUser::remember(false);
 
         return $cards;
     }
