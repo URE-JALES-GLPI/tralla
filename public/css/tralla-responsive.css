@@ -373,6 +373,7 @@
 .tralla-user-profile-stats > button.is-selected { border-color: currentColor; outline: 0; }
 .tralla-user-profile-stats > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .tralla-user-profile.has-cards .tralla-user-profile-stats { gap: 12px; }
+body.tralla-embed.is-in-profile .tralla-modal { border: 0; box-shadow: 0 24px 60px rgba(0, 0, 0, .45); }
 .tralla-profile-card { inset: 0; position: absolute; z-index: 2; }
 .tralla-profile-card[hidden] { display: none; }
 .tralla-profile-card iframe { background: transparent; border: 0; height: 100%; left: 0; position: absolute; top: 0; width: 100%; }

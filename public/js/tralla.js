@@ -645,6 +645,7 @@
             var base = page.createElement('base');
             base.target = '_top';
             page.head.appendChild(base);
+            page.body.classList.add('is-in-profile');
         });
         window.addEventListener('message', onMessage);
         closeProfileCard = close;
