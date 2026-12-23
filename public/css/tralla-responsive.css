@@ -388,7 +388,7 @@
 .tralla-user-cards > header.is-progress strong { color: var(--tr-primary); }
 .tralla-user-cards > header.is-withdrawal strong { color: var(--tr-purple); }
 .tralla-user-cards > header.is-done strong { color: var(--tr-success); }
-.tralla-user-cards-list { display: flex; flex-direction: column; gap: 10px; margin-right: -20px; min-height: 0; overflow-y: auto; padding-right: 20px; scrollbar-gutter: stable; scrollbar-width: thin; }
+.tralla-user-cards-list { display: flex; flex-direction: column; gap: 10px; margin-right: -20px; min-height: 0; overflow-y: auto; padding-right: 9px; scrollbar-gutter: stable; scrollbar-width: thin; }
 .tralla-user-cards-list > a { align-items: center; border: 1px solid var(--tr-border); border-radius: 10px; color: var(--tr-text); display: grid; flex: 0 0 auto; gap: 18px; grid-template-columns: 48px minmax(0, 1fr) auto 16px; padding: 16px 18px; text-decoration: none; transition: background 120ms ease, border-color 120ms ease; }
 .tralla-user-cards-list > a:hover, .tralla-user-cards-list > a:focus-visible { background: var(--tr-surface-2); border-color: var(--tr-primary); }
 .tralla-user-cards-list > a:focus-visible { outline: 2px solid var(--tr-primary); outline-offset: -2px; }
