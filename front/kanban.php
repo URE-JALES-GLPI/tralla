@@ -171,6 +171,11 @@ echo "<script>document.title = 'Tralla';</script>";
                     <i class="ti ti-users-group" aria-hidden="true"></i> Técnicos
                 </button>
             <?php endif; ?>
+            <?php if ($isMaintenance && $role !== '' && $role !== 'tablet'): ?>
+                <button type="button" class="tralla-btn tralla-kanban-action" data-schools>
+                    <i class="ti ti-building-community" aria-hidden="true"></i> Escolas
+                </button>
+            <?php endif; ?>
             <button type="button" class="tralla-btn tralla-kanban-action" data-board-history>
                 <i class="ti ti-history" aria-hidden="true"></i> Histórico
             </button>

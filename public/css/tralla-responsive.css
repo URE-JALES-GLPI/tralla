@@ -431,3 +431,48 @@ body.tralla-embed.is-in-profile .tralla-modal { border: 0; box-shadow: 0 24px 60
 .tralla-done-scopes button:disabled { cursor: default; }
 .tralla-done-scopes button:focus-visible { outline: 2px solid var(--tr-primary); }
 .tralla-done-scopes.is-loading { opacity: .55; }
+
+/* Retirada: há quanto tempo o card espera */
+.tralla-withdrawal-wait { font-weight: 600; white-space: nowrap; }
+.tralla-withdrawal-wait.is-warn { background: var(--tr-warning-soft); color: var(--tr-warning); }
+.tralla-withdrawal-wait.is-late { background: var(--tr-danger-soft); color: var(--tr-danger); }
+
+/* Resumo por escola */
+.tralla-user-profile.has-cards.tralla-school { max-width: 820px; }
+.tralla-user-profile.tralla-school > .tralla-school-body { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; transition: opacity 120ms ease; }
+.tralla-school-body > * { flex: 0 0 auto; }
+.tralla-school-body.is-loading { opacity: .5; }
+.tralla-school h2 { font-size: 21px; margin: 0; overflow-wrap: anywhere; padding-right: 40px; }
+.tralla-school-hint { color: var(--tr-muted); font-size: 13px; margin: 4px 0 0; }
+.tralla-school-search { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 10px; color: var(--tr-text); font: inherit; margin: 18px 0 16px; padding: 10px 14px; width: 100%; }
+.tralla-school-search:focus { border-color: var(--tr-primary); outline: 2px solid var(--tr-primary-soft); }
+.tralla-school-head, .tralla-school-rows > button { align-items: center; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) repeat(4, 74px); }
+.tralla-school-head { color: var(--tr-muted); font-size: 12px; font-weight: 600; padding: 0 14px 8px; text-align: center; }
+.tralla-school-head span:first-child { text-align: left; }
+.tralla-school-body > .tralla-school-rows { display: flex; flex: 0 1 auto; flex-direction: column; gap: 6px; margin-right: -20px; min-height: 0; overflow-y: auto; padding-right: 9px; scrollbar-gutter: stable; scrollbar-width: thin; }
+.tralla-school-head { margin-right: 0; }
+.tralla-school-rows > button { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 10px; color: var(--tr-text); flex: 0 0 auto; font: inherit; padding: 9px 14px; text-align: left; }
+.tralla-school-rows > button:hover, .tralla-school-rows > button:focus-visible { background: var(--tr-surface-2); border-color: var(--tr-primary); outline: 0; }
+.tralla-school-rows strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.tralla-school-rows span { border-radius: 8px; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 700; justify-self: center; min-width: 40px; padding: 4px 8px; text-align: center; }
+.tralla-school-rows .is-progress { background: var(--tr-primary-soft); color: var(--tr-primary); }
+.tralla-school-rows .is-pending { background: var(--tr-warning-soft); color: var(--tr-warning); }
+.tralla-school-rows .is-withdrawal { background: var(--tr-purple-soft); color: var(--tr-purple); }
+.tralla-school-rows .is-done { background: var(--tr-success-soft); color: var(--tr-success); }
+.tralla-school-rows .is-zero { color: var(--tr-muted); font-weight: 400; }
+.tralla-school-title { align-items: center; display: flex; gap: 14px; margin-bottom: 22px; }
+.tralla-school-tops { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 22px; }
+.tralla-user-profile .tralla-school-chips h3 { font-size: 13px; margin: 0 0 8px; }
+.tralla-school-chips > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.tralla-school-chips span { background: var(--tr-surface-2); border-radius: 999px; color: var(--tr-text-soft); font-size: 12px; padding: 4px 10px; }
+.tralla-school-chips b { color: var(--tr-text); font-variant-numeric: tabular-nums; margin-left: 2px; }
+.tralla-school-chips small { color: var(--tr-muted); }
+.tralla-school-body > .tralla-user-cards { flex: 0 1 auto; min-height: 0; }
+.tralla-school-body > .tralla-user-cards:has(a:nth-child(3)) { min-height: 200px; }
+@media (max-width: 640px) {
+    .tralla-school-head { display: none; }
+    .tralla-school-rows > button { grid-template-columns: repeat(4, 1fr); }
+    .tralla-school-rows strong { grid-column: 1 / -1; }
+    .tralla-school-tops { gap: 14px; grid-template-columns: minmax(0, 1fr); }
+    .tralla-user-profile.tralla-school { overflow-y: auto; }
+}

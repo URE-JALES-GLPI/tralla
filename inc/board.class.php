@@ -1256,60 +1256,194 @@ class PluginTrallaBoard extends CommonDBTM
     {
         $lists = [];
         foreach (['pending', 'in_progress', 'withdrawal', 'done'] as $stage) {
-            $lists[$stage] = [];
-            foreach (self::getUserStageCards($usersId, $boardIds, $stage, $month) as $card) {
-                $item = [
-                    'id'       => (int) $card['id'],
-                    'board'    => (int) $card['plugin_tralla_boards_id'],
-                    'code'     => tralla_display_code($card, 'maintenance'),
-                    'name'     => (string) $card['name'],
-                    'priority' => (string) ($card['priority'] ?? ''),
-                    'about'    => (string) $card['workflow_type'] === 'call'
-                        ? implode(' · ', array_filter(['Chamado', trim((string) $card['call_category']), trim((string) $card['call_subcategory'])]))
-                        : 'Manutenção',
-                    'tag'      => '',
-                    'late'     => false,
-                    'time'     => '',
-                    'dates'    => [],
-                ];
-                $since = ['pending' => 'Aberto', 'in_progress' => 'Pego', 'withdrawal' => 'Aguardando desde', 'done' => 'Concluído'][$stage];
-                $dates = [$since => (string) ($card['event_date'] ?? '')];
-                if (!empty($card['is_pause'])) {
-                    $item['tag'] = 'Pausa';
-                    $dates = ['Pausa aprovada' => $dates[$since]];
-                } elseif ($stage === 'done' || $stage === 'withdrawal') {
-                    $timing = self::doneCardTiming($card);
-                    if ($timing['on_time'] !== null) {
-                        $item['tag'] = $timing['on_time'] ? 'No prazo' : 'Fora do prazo';
-                        $item['late'] = !$timing['on_time'];
-                    }
-                    if ($timing['seconds'] !== null) {
-                        $item['time'] = 'levou ' . self::weekdayDurationLabel($timing['seconds']);
-                    }
-                    if ($stage === 'done' && substr($timing['finished'], 0, 16) === substr($dates[$since], 0, 16)) {
-                        $dates = []; // terminado e concluído no mesmo minuto: uma data só
-                    }
-                    $dates = ['Terminado' => $timing['finished'], 'Prazo' => $timing['deadline']] + $dates;
-                } else {
-                    $deadline = (string) (tralla_card_sla($card)['steps'][2]['deadline'] ?? '');
-                    if ($deadline !== '') {
-                        $left = strtotime($deadline) - strtotime(tralla_now());
-                        $item['late'] = $left < 0;
-                        $item['tag'] = $item['late'] ? 'Atrasado' : 'No prazo';
-                        $item['time'] = self::timeLeftLabel($left);
-                        $dates['Prazo'] = $deadline;
-                    }
-                }
-                foreach ($dates as $label => $date) {
-                    if ($date !== '') {
-                        $item['dates'][] = [$label, self::shortDate($date)];
-                    }
-                }
-                $lists[$stage][] = $item;
-            }
+            $lists[$stage] = array_map(
+                static fn (array $card): array => self::cardListItem($card, $stage),
+                self::getUserStageCards($usersId, $boardIds, $stage, $month)
+            );
         }
 
         return $lists;
+    }
+
+    /** Um card pronto para as listas do perfil do técnico e do resumo da escola. */
+    private static function cardListItem(array $card, string $stage): array
+    {
+        $item = [
+            'id'       => (int) $card['id'],
+            'board'    => (int) $card['plugin_tralla_boards_id'],
+            'code'     => tralla_display_code($card, 'maintenance'),
+            'name'     => (string) $card['name'],
+            'priority' => (string) ($card['priority'] ?? ''),
+            'about'    => (string) $card['workflow_type'] === 'call'
+                ? implode(' · ', array_filter(['Chamado', trim((string) $card['call_category']), trim((string) $card['call_subcategory'])]))
+                : 'Manutenção',
+            'tag'      => '',
+            'late'     => false,
+            'time'     => '',
+            'dates'    => [],
+        ];
+        $since = ['open' => 'Aberto', 'paused' => 'Pausado desde', 'pending' => 'Aberto', 'in_progress' => 'Pego', 'withdrawal' => 'Aguardando desde', 'done' => 'Concluído'][$stage];
+        $dates = [$since => (string) ($card['event_date'] ?? '')];
+        if (!empty($card['is_pause'])) {
+            $item['tag'] = 'Pausa';
+            $dates = ['Pausa aprovada' => $dates[$since]];
+        } elseif ($stage === 'paused') {
+            $item['tag'] = 'Pausado';
+        } elseif ($stage === 'done' || $stage === 'withdrawal') {
+            $timing = self::doneCardTiming($card);
+            if ($timing['on_time'] !== null) {
+                $item['tag'] = $timing['on_time'] ? 'No prazo' : 'Fora do prazo';
+                $item['late'] = !$timing['on_time'];
+            }
+            if ($timing['seconds'] !== null) {
+                $item['time'] = 'levou ' . self::weekdayDurationLabel($timing['seconds']);
+            }
+            if ($stage === 'done' && substr($timing['finished'], 0, 16) === substr($dates[$since], 0, 16)) {
+                $dates = []; // terminado e concluído no mesmo minuto: uma data só
+            }
+            $dates = ['Terminado' => $timing['finished'], 'Prazo' => $timing['deadline']] + $dates;
+        } else {
+            $deadline = (string) (tralla_card_sla($card)['steps'][2]['deadline'] ?? '');
+            if ($deadline !== '') {
+                $left = strtotime($deadline) - strtotime(tralla_now());
+                $item['late'] = $left < 0;
+                $item['tag'] = $item['late'] ? 'Atrasado' : 'No prazo';
+                $item['time'] = self::timeLeftLabel($left);
+                $dates['Prazo'] = $deadline;
+            }
+        }
+        foreach ($dates as $label => $date) {
+            if ($date !== '') {
+                $item['dates'][] = [$label, self::shortDate($date)];
+            }
+        }
+
+        return $item;
+    }
+
+    /** Cards que contam para as escolas: sem rascunhos nem excluídos; arquivado só se foi concluído. */
+    private const SCHOOL_CARDS = "c.`stage` = 1 AND c.`is_deleted` = 0 AND c.`is_draft` = 0
+        AND c.`status` IN ('pending', 'in_progress', 'withdrawal', 'done') AND (c.`is_archived` = 0 OR c.`status` = 'done')";
+
+    /** Grupo do card no resumo da escola. */
+    private static function schoolStage(array $card): string
+    {
+        if (!empty($card['is_paused']) && (string) $card['status'] !== 'done') {
+            return 'paused';
+        }
+
+        return in_array((string) $card['status'], ['withdrawal', 'done'], true) ? (string) $card['status'] : 'open';
+    }
+
+    /**
+     * Escolas com cards nos quadros informados e quantos há em cada situação.
+     * @param int[] $boardIds
+     * @return list<array{id:int, name:string, open:int, paused:int, withdrawal:int, done:int}>
+     */
+    public static function getSchools(array $boardIds): array
+    {
+        global $DB;
+
+        $boards = implode(',', array_map('intval', $boardIds));
+        if ($boards === '') {
+            return [];
+        }
+        $schools = [];
+        $rows = $DB->doQuery("SELECT c.`entities_id`, e.`name`, c.`status`, c.`is_paused`, COUNT(*) AS `total`
+            FROM `glpi_plugin_tralla_cards` AS c
+            INNER JOIN `glpi_entities` AS e ON e.`id` = c.`entities_id`
+            WHERE c.`plugin_tralla_boards_id` IN ({$boards}) AND " . self::SCHOOL_CARDS . '
+            GROUP BY c.`entities_id`, e.`name`, c.`status`, c.`is_paused` ORDER BY e.`name`');
+        while ($row = $rows->fetch_assoc()) {
+            $id = (int) $row['entities_id'];
+            $schools[$id] ??= ['id' => $id, 'name' => (string) $row['name'], 'open' => 0, 'paused' => 0, 'withdrawal' => 0, 'done' => 0];
+            $schools[$id][self::schoolStage($row)] += (int) $row['total'];
+        }
+
+        return array_values($schools);
+    }
+
+    /**
+     * Tudo de uma escola: cards por situação, problemas mais comuns e modelos que já passaram pela manutenção.
+     * @param int[] $boardIds
+     */
+    public static function getSchoolSummary(int $entitiesId, array $boardIds): array
+    {
+        global $DB;
+
+        $entity = $DB->request(['SELECT' => ['name'], 'FROM' => 'glpi_entities', 'WHERE' => ['id' => $entitiesId], 'LIMIT' => 1])->current();
+        $boards = implode(',', array_map('intval', $boardIds));
+        if (!is_array($entity) || $boards === '') {
+            throw new RuntimeException('Escola não encontrada.');
+        }
+        $cards = [];
+        $rows = $DB->doQuery("SELECT c.* FROM `glpi_plugin_tralla_cards` AS c
+            WHERE c.`entities_id` = " . $entitiesId . " AND c.`plugin_tralla_boards_id` IN ({$boards}) AND " . self::SCHOOL_CARDS);
+        while ($row = $rows->fetch_assoc()) {
+            $cards[] = $row;
+        }
+        tralla_code_preload($cards);
+
+        $lists = ['open' => [], 'paused' => [], 'withdrawal' => [], 'done' => []];
+        $problems = [];
+        foreach ($cards as $card) {
+            $stage = self::schoolStage($card);
+            $card['event_date'] = match ($stage) {
+                'open'       => $card['date_sla_start'] ?: $card['date_creation'],
+                'paused'     => $card['paused_at'],
+                'withdrawal' => $card['date_approved'] ?: $card['date_finalized'],
+                default      => $card['date_withdrawn'] ?: $card['date_approved'] ?: $card['date_finalized'] ?: $card['date_mod'],
+            };
+            $lists[$stage][] = $card;
+            if ((string) $card['workflow_type'] === 'call') {
+                $problem = implode(' · ', array_filter([trim((string) $card['call_category']), trim((string) $card['call_subcategory'])]));
+                $problems[$problem !== '' ? $problem : 'Sem categoria'] = ($problems[$problem !== '' ? $problem : 'Sem categoria'] ?? 0) + 1;
+            }
+        }
+        foreach ($lists as $stage => $stageCards) {
+            // Em aberto e parados: o mais antigo primeiro; concluídos: o mais recente.
+            usort($stageCards, static fn (array $a, array $b): int => $stage === 'done'
+                ? strcmp((string) $b['event_date'], (string) $a['event_date'])
+                : strcmp((string) $a['event_date'], (string) $b['event_date']));
+            $lists[$stage] = array_map(static function (array $card) use ($stage): array {
+                $item = self::cardListItem($card, $stage);
+                $technician = tralla_user_name((int) $card['technician_id']);
+                $item['about'] .= $technician !== '' ? ' · ' . $technician : '';
+
+                return $item;
+            }, $stageCards);
+        }
+
+        $models = [];
+        if ($cards !== []) {
+            foreach ($DB->request([
+                'SELECT'    => ['m.id', 'mm.name'],
+                'FROM'      => 'glpi_plugin_tralla_machines AS m',
+                'LEFT JOIN' => ['glpi_plugin_tralla_machine_models AS mm' => ['ON' => ['m' => 'plugin_tralla_machine_models_id', 'mm' => 'id']]],
+                'WHERE'     => ['m.plugin_tralla_cards_id' => array_map(static fn (array $card): int => (int) $card['id'], $cards)],
+            ]) as $machine) {
+                $name = trim((string) ($machine['name'] ?? '')) ?: 'Modelo não informado';
+                $models[$name] = ($models[$name] ?? 0) + 1;
+            }
+        }
+        $top = static function (array $counts): array {
+            arsort($counts);
+            $out = [];
+            foreach (array_slice($counts, 0, 5, true) as $name => $total) {
+                $out[] = [(string) $name, $total];
+            }
+
+            return $out;
+        };
+
+        return [
+            'id'       => $entitiesId,
+            'name'     => (string) $entity['name'],
+            'cards'    => $lists,
+            'problems' => $top($problems),
+            'machines' => array_sum($models),
+            'models'   => $top($models),
+        ];
     }
 
     /**

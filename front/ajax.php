@@ -116,6 +116,18 @@ try {
                 'cards' => PluginTrallaBoard::getUserCardLists($profileUserId, $maintenanceBoardIds, $profileMonth),
             ]]);
 
+        case 'schools':
+        case 'school_summary':
+            $schoolBoardIds = [];
+            foreach (PluginTrallaBoard::getVisibleBoards(true) as $visibleBoard) {
+                if ((string) $visibleBoard['type'] === 'maintenance') {
+                    $schoolBoardIds[] = (int) $visibleBoard['id'];
+                }
+            }
+            tralla_json(['ok' => true, 'data' => $action === 'schools'
+                ? PluginTrallaBoard::getSchools($schoolBoardIds)
+                : PluginTrallaBoard::getSchoolSummary(tralla_post_int('entities_id', -1), $schoolBoardIds)]);
+
         case 'technician_dashboard':
             $dashboardBoard = tralla_post_int('boards_id');
             if (!PluginTrallaBoard::canViewBoard($dashboardBoard)

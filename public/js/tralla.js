@@ -663,7 +663,7 @@
             return html + '<p class="tralla-user-cards-empty"><i class="ti ti-checkbox" aria-hidden="true"></i>Nenhum card aqui.</p>';
         }
         return html + '<div class="tralla-user-cards-list">' + cards.map(function (card) {
-            var state = card.late ? 'is-late' : (card.tag === 'Pausa' ? 'is-pause' : (card.tag ? 'is-ok' : ''));
+            var state = card.late ? 'is-late' : (/^Paus/.test(card.tag) ? 'is-pause' : (card.tag ? 'is-ok' : ''));
             return '<a class="' + state + '" title="Abrir o card" href="'
                 + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '">'
                 + '<span class="tralla-user-cards-code"><b>#' + dialogEscape(String(card.code).replace(/^#/, '')) + '</b>'
@@ -793,7 +793,151 @@
         }
     }
 
+    /* Resumo por escola: lista das escolas e, ao escolher uma, tudo dela. */
+    async function openSchools(trigger) {
+        var config = JSON.parse((document.getElementById('tralla-bootstrap') || {}).textContent || '{}');
+        var ajaxUrl = (config.urls || {}).ajax;
+        if (!ajaxUrl) { return; }
+        var kanbanUrl = String(ajaxUrl).replace(/ajax\.php.*$/, 'kanban.php');
+        var steps = [
+            ['open', 'Em aberto', 'is-progress'],
+            ['paused', 'Pausado', 'is-pending'],
+            ['withdrawal', 'Retirada', 'is-withdrawal'],
+            ['done', 'Concluído', 'is-done']
+        ];
+        var request = 0;
+        var schools = [];
+        var query = '';
+
+        async function load(action, fields) {
+            var body = new FormData();
+            body.set('action', action);
+            body.set('_glpi_csrf_token', config.csrf || '');
+            Object.keys(fields || {}).forEach(function (key) { body.set(key, String(fields[key])); });
+            var result = await (await fetch(ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' })).json();
+            if (!result.ok) { throw new Error(result.error || 'Não foi possível carregar as escolas.'); }
+            return result.data;
+        }
+        function plain(text) {
+            return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        }
+
+        try {
+            schools = await load('schools');
+        } catch (error) {
+            window.alert(error.message);
+            return;
+        }
+        closeUserProfile();
+        profilePreviousFocus = trigger;
+        var layer = document.createElement('div');
+        profileLayer = layer;
+        layer.className = 'tralla-user-profile-layer';
+        layer.innerHTML = '<div class="tralla-modal-backdrop" data-user-profile-backdrop></div>'
+            + '<section class="tralla-user-profile tralla-modal has-cards tralla-school" role="dialog" aria-modal="true" aria-label="Escolas">'
+            + '<button type="button" class="tralla-icon-btn tralla-user-profile-close" data-user-profile-close aria-label="Fechar"><i class="ti ti-x"></i></button>'
+            + '<div class="tralla-school-body"></div></section>';
+        document.body.appendChild(layer);
+        document.body.classList.add('tralla-modal-open');
+        bindBackdropDismiss(layer.querySelector('[data-user-profile-backdrop]'), closeUserProfile);
+        var box = layer.querySelector('.tralla-school-body');
+
+        function rowsHtml() {
+            var found = schools.filter(function (school) { return plain(school.name).indexOf(plain(query)) !== -1; });
+            if (!found.length) { return '<p class="tralla-user-cards-empty">Nenhuma escola encontrada.</p>'; }
+            return found.map(function (school) {
+                return '<button type="button" data-school="' + Number(school.id) + '"><strong>' + dialogEscape(school.name) + '</strong>'
+                    + steps.map(function (step) {
+                        var total = Number(school[step[0]] || 0);
+                        return '<span class="' + (total ? step[2] : 'is-zero') + '" title="' + step[1] + '">' + total + '</span>';
+                    }).join('') + '</button>';
+            }).join('');
+        }
+        function showSchools() {
+            request++;
+            box.innerHTML = '<h2>Escolas</h2><p class="tralla-school-hint">Escolha uma escola para ver tudo dela.</p>'
+                + '<input type="search" class="tralla-school-search" placeholder="Procurar escola..." aria-label="Procurar escola" autocomplete="off">'
+                + '<div class="tralla-school-head" aria-hidden="true"><span>Escola</span>' + steps.map(function (step) {
+                    return '<span>' + step[1] + '</span>';
+                }).join('') + '</div><div class="tralla-school-rows">' + rowsHtml() + '</div>';
+            var search = box.querySelector('input');
+            search.value = query;
+            search.focus();
+            search.addEventListener('input', function () {
+                query = search.value.trim();
+                box.querySelector('.tralla-school-rows').innerHTML = rowsHtml();
+            });
+        }
+        function chips(title, items, empty) {
+            return '<div class="tralla-school-chips"><h3>' + title + '</h3><div>' + (items.length ? items.map(function (item) {
+                return '<span>' + dialogEscape(item[0]) + ' <b>' + Number(item[1]) + '</b></span>';
+            }).join('') : '<small>' + empty + '</small>') + '</div></div>';
+        }
+        async function showSchool(id, selected) {
+            var requestId = ++request;
+            box.classList.add('is-loading');
+            try {
+                var school = await load('school_summary', { entities_id: id });
+                if (requestId !== request || layer !== profileLayer) { return; }
+                var total = steps.reduce(function (sum, step) { return sum + school.cards[step[0]].length; }, 0);
+                box.innerHTML = '<div class="tralla-school-title"><button type="button" class="tralla-icon-btn" data-schools-back aria-label="Voltar às escolas" title="Voltar às escolas">'
+                    + '<i class="ti ti-arrow-left" aria-hidden="true"></i></button><div><h2>' + dialogEscape(school.name) + '</h2>'
+                    + '<p class="tralla-school-hint">' + total + (total === 1 ? ' card' : ' cards') + ' desde o início · '
+                    + Number(school.machines) + (Number(school.machines) === 1 ? ' máquina' : ' máquinas') + '</p></div></div>'
+                    + '<div class="tralla-user-profile-stats">' + steps.map(function (step) {
+                        return '<button type="button" data-user-list="' + step[0] + '" class="' + step[2] + '" aria-pressed="false"><span>'
+                            + step[1] + '</span><strong>' + school.cards[step[0]].length + '</strong></button>';
+                    }).join('') + '</div>'
+                    + '<div class="tralla-school-tops">' + chips('Chamados mais comuns', school.problems, 'Nenhum chamado.')
+                    + chips('Máquinas por modelo', school.models, 'Nenhuma máquina.') + '</div>'
+                    + '<div class="tralla-user-cards" data-user-cards></div>';
+                var show = function (key) {
+                    var step = steps.filter(function (item) { return item[0] === key; })[0];
+                    box.querySelectorAll('[data-user-list]').forEach(function (button) {
+                        button.classList.toggle('is-selected', button.dataset.userList === key);
+                        button.setAttribute('aria-pressed', button.dataset.userList === key ? 'true' : 'false');
+                    });
+                    box.querySelector('[data-user-cards]').innerHTML = userCardsHtml(school.cards[key], step, kanbanUrl);
+                };
+                box.querySelectorAll('[data-user-list]').forEach(function (button) {
+                    button.addEventListener('click', function () { show(button.dataset.userList); });
+                });
+                box.querySelector('[data-user-cards]').addEventListener('click', function (event) {
+                    var link = event.target.closest('a[href]');
+                    if (!link || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+                    event.preventDefault();
+                    openProfileCard(layer, link, function () {
+                        var current = box.querySelector('[data-user-list].is-selected');
+                        if (current && requestId === request) { showSchool(id, current.dataset.userList); }
+                    });
+                });
+                show(selected || (steps.filter(function (step) { return school.cards[step[0]].length; })[0] || steps[0])[0]);
+                if (!selected) { box.querySelector('[data-schools-back]').focus(); }
+            } catch (error) {
+                if (requestId === request) { window.alert(error.message); }
+            } finally {
+                if (requestId === request) { box.classList.remove('is-loading'); }
+            }
+        }
+        box.addEventListener('click', function (event) {
+            var school = event.target.closest('[data-school]');
+            if (school) { showSchool(Number(school.dataset.school)); return; }
+            if (event.target.closest('[data-schools-back]')) {
+                box.classList.remove('is-loading');
+                showSchools();
+                load('schools').then(function (fresh) {
+                    schools = fresh;
+                    var rows = box.querySelector('.tralla-school-rows');
+                    if (rows) { rows.innerHTML = rowsHtml(); }
+                }).catch(function () { /* fica a lista anterior */ });
+            }
+        });
+        showSchools();
+    }
+
     document.addEventListener('click', function (event) {
+        var schoolsButton = event.target.closest('[data-schools]');
+        if (schoolsButton) { openSchools(schoolsButton); return; }
         var trigger = event.target.closest('[data-user-profile]');
         if (trigger) {
             event.preventDefault();
@@ -1938,6 +2082,10 @@
         var listCards = (Array.isArray(cards) ? cards : state.cards).filter(function (card) {
             return Number(card.plugin_tralla_lists_id) === listId;
         }).sort(sortBySla ? compareBySla : function (left, right) {
+            // Retirada: quem espera há mais tempo primeiro.
+            if (isMaintenance && list.category === 'maintenance_withdrawal' && withdrawalSince(left) !== withdrawalSince(right)) {
+                return withdrawalSince(left) < withdrawalSince(right) ? -1 : 1;
+            }
             return Number(left.rank) - Number(right.rank) || Number(left.id) - Number(right.id);
         });
         var filterable = isMaintenance && !!filterableCategories[list.category];
@@ -2063,7 +2211,7 @@
                 + (card.backup_pending ? (backupCount > 1 ? ' ×' + backupCount : '')
                     : ' ' + Number(card.backup_done_count || 0) + '/' + backupCount) + '</span>';
         }
-        badges += machineBadge + lock + slaBadges(card);
+        badges = withdrawalWaitBadge(card) + badges + machineBadge + lock + slaBadges(card);
 
         var takeButton = !departing && card.permissions && card.permissions.update_take
             ? '<button type="button" class="tralla-card-take" data-update-take="' + cardId + '" title="Fazer esta atualização">'
@@ -2477,6 +2625,27 @@
                 clock.textContent = 'Aguardando início da contagem';
             }
         });
+    }
+
+    // Retirada: a partir de quantos dias o tempo de espera fica amarelo e vermelho.
+    var withdrawalWarnDays = 7;
+    var withdrawalLateDays = 15;
+
+    function withdrawalSince(card) {
+        return String(card.date_approved || card.date_finalized || '');
+    }
+
+    /** "há 27 dias" no card que espera a escola buscar. */
+    function withdrawalWaitBadge(card) {
+        if (!isMaintenance || Number(card.stage) !== 1 || card.status !== 'withdrawal') { return ''; }
+        var since = new Date(withdrawalSince(card).replace(' ', 'T'));
+        if (isNaN(since.getTime())) { return ''; }
+        // Dias de calendário: pronto ontem à tarde já é "há 1 dia" hoje cedo.
+        var days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(since).setHours(0, 0, 0, 0)) / 86400000);
+        var level = days >= withdrawalLateDays ? ' is-late' : (days >= withdrawalWarnDays ? ' is-warn' : '');
+        return '<span class="tralla-card-badge tralla-withdrawal-wait' + level + '" title="Pronto para retirar desde '
+            + attr(formatDate(withdrawalSince(card))) + '"><i class="ti ti-hourglass" aria-hidden="true"></i> '
+            + (days <= 0 ? 'hoje' : 'há ' + days + (days === 1 ? ' dia' : ' dias')) + '</span>';
     }
 
     function slaBadges(card) {
