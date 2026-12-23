@@ -600,19 +600,30 @@
     }
 
     /** Cards de uma etapa no perfil do técnico; cada linha abre o card em outra aba. */
-    function userCardsHtml(cards, title, kanbanUrl) {
-        if (!cards.length) { return '<p class="tralla-user-cards-empty">Nenhum card em ' + dialogEscape(title) + '.</p>'; }
-        return cards.map(function (card) {
-            return '<a href="' + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '" target="_blank" rel="noopener">'
-                + '<b>' + dialogEscape(card.code) + '</b>'
+    function userCardsHtml(cards, step, kanbanUrl) {
+        var late = cards.filter(function (card) { return card.late; }).length;
+        var html = '<header class="' + step[2] + '"><strong>' + dialogEscape(step[1]) + '</strong><span>'
+            + cards.length + (cards.length === 1 ? ' card' : ' cards') + '</span>'
+            + (late ? '<em>' + late + (step[0] === 'done' || step[0] === 'withdrawal' ? ' fora do prazo' : (late === 1 ? ' atrasado' : ' atrasados')) + '</em>' : '')
+            + '</header>';
+        if (!cards.length) {
+            return html + '<p class="tralla-user-cards-empty"><i class="ti ti-checkbox" aria-hidden="true"></i>Nenhum card aqui.</p>';
+        }
+        return html + '<div class="tralla-user-cards-list">' + cards.map(function (card) {
+            var state = card.late ? 'is-late' : (card.tag === 'Pausa' ? 'is-pause' : (card.tag ? 'is-ok' : ''));
+            return '<a class="' + state + '" title="Abrir o card em outra aba" href="'
+                + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '" target="_blank" rel="noopener">'
+                + '<span class="tralla-user-cards-code"><b>#' + dialogEscape(String(card.code).replace(/^#/, '')) + '</b>'
                 + (card.priority ? '<span class="tralla-card-badge tralla-priority-badge is-' + dialogEscape(card.priority.toLowerCase()) + '">'
-                    + dialogEscape(card.priority) + '</span>' : '<span></span>')
+                    + dialogEscape(card.priority) + '</span>' : '') + '</span>'
                 + '<span class="tralla-user-cards-main"><strong>' + dialogEscape(card.name) + '</strong><small>' + dialogEscape(card.about) + '</small>'
-                + (card.note ? '<small>' + dialogEscape(card.note) + '</small>' : '') + '</span>'
-                + '<span class="tralla-user-cards-side"><small>' + dialogEscape(card.date) + '</small>'
-                + (card.tag ? '<em class="' + (card.late ? 'is-late' : (card.tag === 'Pausa' ? 'is-pause' : 'is-ok')) + '">' + dialogEscape(card.tag) + '</em>' : '')
-                + '</span></a>';
-        }).join('');
+                + '<span class="tralla-user-cards-dates">' + (card.dates || []).map(function (item) {
+                    return '<span>' + dialogEscape(item[0]) + ' <b>' + dialogEscape(item[1]) + '</b></span>';
+                }).join('') + '</span></span>'
+                + '<span class="tralla-user-cards-side">' + (card.tag ? '<em>' + dialogEscape(card.tag) + '</em>' : '')
+                + (card.time ? '<small>' + dialogEscape(card.time) + '</small>' : '') + '</span>'
+                + '<i class="ti ti-chevron-right" aria-hidden="true"></i></a>';
+        }).join('') + '</div>';
     }
 
     async function openUserProfile(trigger) {
@@ -663,8 +674,8 @@
                 + photo + '</button><div><h2>' + dialogEscape(user.name) + '</h2>'
                 + (user.email ? '<p>' + dialogEscape(user.email) + '</p>' : '')
                 + '<small>Usuário GLPI #' + Number(user.id) + '</small></div></div>'
-                + '<h3>Manutenções</h3><p class="tralla-user-profile-caption">Quadros de manutenção aos quais você tem acesso'
-                + (period ? ' · ' + dialogEscape(period.dataset.dashLabel) : '') + '</p>'
+                + '<div class="tralla-user-profile-title"><h3 title="Quadros de manutenção aos quais você tem acesso">Manutenções</h3>'
+                + (period ? '<span><i class="ti ti-calendar" aria-hidden="true"></i>' + dialogEscape(period.dataset.dashLabel) + '</span>' : '') + '</div>'
                 + '<div class="tralla-user-profile-stats" data-user-prio-toggle title="Clique para ver os cards; 2 vezes para ver as prioridades">' + steps.map(function (step) {
                     return '<button type="button" data-user-list="' + step[0] + '" class="' + step[2] + '" aria-pressed="false"><span>'
                         + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></button>';
@@ -695,8 +706,7 @@
                 layer.querySelector('.tralla-user-profile').classList.add('has-cards');
                 var box = layer.querySelector('[data-user-cards]');
                 box.hidden = false;
-                box.innerHTML = userCardsHtml((user.cards || {})[key] || [], step[1], kanbanUrl);
-                box.scrollTop = 0;
+                box.innerHTML = userCardsHtml((user.cards || {})[key] || [], step, kanbanUrl);
             };
             layer.querySelectorAll('[data-user-list]').forEach(function (button) {
                 button.addEventListener('click', function () { showCards(button.dataset.userList); });

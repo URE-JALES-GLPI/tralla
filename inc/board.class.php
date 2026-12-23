@@ -1202,6 +1202,32 @@ class PluginTrallaBoard extends CommonDBTM
         return str_replace('.', ',', (string) $days) . ($days < 2 ? ' dia útil' : ' dias úteis');
     }
 
+    /** 'faltam 5 h', 'falta 1 dia' ou 'há 2 dias' (tempo corrido até o prazo). */
+    private static function timeLeftLabel(int $seconds): string
+    {
+        $size = abs($seconds);
+        if ($size < 3600) {
+            $amount = max(1, intdiv($size, 60));
+            $label = $amount . ' min';
+        } elseif ($size < 86400) {
+            $amount = intdiv($size, 3600);
+            $label = $amount . ' h';
+        } else {
+            $amount = intdiv($size, 86400);
+            $label = $amount . ($amount === 1 ? ' dia' : ' dias');
+        }
+
+        return $seconds < 0 ? 'há ' . $label : ($amount === 1 ? 'falta ' : 'faltam ') . $label;
+    }
+
+    /** '23/12 07:51'; com o ano só quando não é o atual. */
+    private static function shortDate(string $date): string
+    {
+        $time = strtotime($date);
+
+        return date(date('Y', $time) === date('Y') ? 'd/m H:i' : 'd/m/Y H:i', $time);
+    }
+
     /** @return array{on_time:int, measured:int, seconds:int, timed:int} resultado dos concluídos no período */
     private static function getUserPerformance(int $usersId, array $boardIds, ?string $month): array
     {
@@ -1241,30 +1267,39 @@ class PluginTrallaBoard extends CommonDBTM
                     'about'    => (string) $card['workflow_type'] === 'call'
                         ? implode(' · ', array_filter(['Chamado', trim((string) $card['call_category']), trim((string) $card['call_subcategory'])]))
                         : 'Manutenção',
-                    'date'     => tralla_date($card['event_date'] ?? ''),
                     'tag'      => '',
                     'late'     => false,
-                    'note'     => '',
+                    'time'     => '',
+                    'dates'    => [],
                 ];
+                $since = ['pending' => 'Aberto', 'in_progress' => 'Pego', 'withdrawal' => 'Aguardando desde', 'done' => 'Concluído'][$stage];
+                $dates = [$since => (string) ($card['event_date'] ?? '')];
                 if (!empty($card['is_pause'])) {
                     $item['tag'] = 'Pausa';
-                    $item['note'] = 'Pausa aprovada';
+                    $dates = ['Pausa aprovada' => $dates[$since]];
                 } elseif ($stage === 'done' || $stage === 'withdrawal') {
                     $timing = self::doneCardTiming($card);
                     if ($timing['on_time'] !== null) {
                         $item['tag'] = $timing['on_time'] ? 'No prazo' : 'Fora do prazo';
                         $item['late'] = !$timing['on_time'];
-                        $item['note'] = 'Terminado em ' . tralla_date($timing['finished']) . ' · prazo ' . tralla_date($timing['deadline']);
                     }
                     if ($timing['seconds'] !== null) {
-                        $item['note'] .= ($item['note'] !== '' ? ' · ' : '') . 'levou ' . self::weekdayDurationLabel($timing['seconds']);
+                        $item['time'] = 'levou ' . self::weekdayDurationLabel($timing['seconds']);
                     }
+                    $dates = ['Terminado' => $timing['finished'], 'Prazo' => $timing['deadline']] + $dates;
                 } else {
                     $deadline = (string) (tralla_card_sla($card)['steps'][2]['deadline'] ?? '');
                     if ($deadline !== '') {
-                        $item['late'] = strtotime(tralla_now()) > strtotime($deadline);
+                        $left = strtotime($deadline) - strtotime(tralla_now());
+                        $item['late'] = $left < 0;
                         $item['tag'] = $item['late'] ? 'Atrasado' : 'No prazo';
-                        $item['note'] = 'Prazo ' . tralla_date($deadline);
+                        $item['time'] = self::timeLeftLabel($left);
+                        $dates['Prazo'] = $deadline;
+                    }
+                }
+                foreach ($dates as $label => $date) {
+                    if ($date !== '') {
+                        $item['dates'][] = [$label, self::shortDate($date)];
                     }
                 }
                 $lists[$stage][] = $item;
