@@ -112,6 +112,7 @@ try {
                 'picture_url' => $profile['picture_url'],
                 'stats' => PluginTrallaBoard::getUserMaintenanceStats($profileUserId, $maintenanceBoardIds, $profileMonth),
                 'priorities' => PluginTrallaBoard::getUserPriorityTotals($profileUserId, $maintenanceBoardIds, $profileMonth),
+                'cards' => PluginTrallaBoard::getUserCardLists($profileUserId, $maintenanceBoardIds, $profileMonth),
             ]]);
 
         case 'technician_dashboard':

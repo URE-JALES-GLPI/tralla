@@ -599,6 +599,22 @@
         profilePreviousFocus = null;
     }
 
+    /** Cards de uma etapa no perfil do técnico; cada linha abre o card em outra aba. */
+    function userCardsHtml(cards, title, kanbanUrl) {
+        if (!cards.length) { return '<p class="tralla-user-cards-empty">Nenhum card em ' + dialogEscape(title) + '.</p>'; }
+        return cards.map(function (card) {
+            return '<a href="' + dialogEscape(kanbanUrl + '?boards_id=' + Number(card.board) + '&card=' + Number(card.id)) + '" target="_blank" rel="noopener">'
+                + '<b>' + dialogEscape(card.code) + '</b>'
+                + (card.priority ? '<span class="tralla-card-badge tralla-priority-badge is-' + dialogEscape(card.priority.toLowerCase()) + '">'
+                    + dialogEscape(card.priority) + '</span>' : '<span></span>')
+                + '<span class="tralla-user-cards-main"><strong>' + dialogEscape(card.name) + '</strong><small>' + dialogEscape(card.about) + '</small>'
+                + (card.note ? '<small>' + dialogEscape(card.note) + '</small>' : '') + '</span>'
+                + '<span class="tralla-user-cards-side"><small>' + dialogEscape(card.date) + '</small>'
+                + (card.tag ? '<em class="' + (card.late ? 'is-late' : (card.tag === 'Pausa' ? 'is-pause' : 'is-ok')) + '">' + dialogEscape(card.tag) + '</em>' : '')
+                + '</span></a>';
+        }).join('');
+    }
+
     async function openUserProfile(trigger) {
         var usersId = Number(trigger.dataset.userProfile || 0);
         if (!usersId) { return; }
@@ -649,10 +665,11 @@
                 + '<small>Usuário GLPI #' + Number(user.id) + '</small></div></div>'
                 + '<h3>Manutenções</h3><p class="tralla-user-profile-caption">Quadros de manutenção aos quais você tem acesso'
                 + (period ? ' · ' + dialogEscape(period.dataset.dashLabel) : '') + '</p>'
-                + '<div class="tralla-user-profile-stats" data-user-prio-toggle title="Clique 2 vezes para ver as prioridades">' + steps.map(function (step) {
-                    return '<div class="' + step[2] + (stage === step[0] ? ' is-selected' : '') + '"><span>'
-                        + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></div>';
+                + '<div class="tralla-user-profile-stats" data-user-prio-toggle title="Clique para ver os cards; 2 vezes para ver as prioridades">' + steps.map(function (step) {
+                    return '<button type="button" data-user-list="' + step[0] + '" class="' + step[2] + '" aria-pressed="false"><span>'
+                        + step[1] + '</span><strong>' + Number(stats[step[0]] || 0) + '</strong></button>';
                 }).join('') + '</div>'
+                + '<div class="tralla-user-cards" data-user-cards hidden></div>'
                 + '<div class="tralla-user-profile-prio" data-user-prio hidden><h3>Chamados por prioridade</h3><div class="tralla-user-profile-prio-grid">'
                 + ['P1', 'P2', 'P3', 'P4', 'P5'].filter(function (priority) {
                     // A P5 só vem do servidor com um período de inventário aberto.
@@ -665,6 +682,26 @@
             document.body.classList.add('tralla-modal-open');
             bindBackdropDismiss(profileLayer.querySelector('[data-user-profile-backdrop]'), closeUserProfile);
             profileLayer.querySelector('[data-user-profile-close]').focus();
+            var kanbanUrl = String(ajaxUrl).replace(/ajax\.php.*$/, 'kanban.php');
+            var layer = profileLayer;
+            var showCards = function (key) {
+                var step = steps.filter(function (item) { return item[0] === key; })[0];
+                if (!step) { return; }
+                layer.querySelectorAll('[data-user-list]').forEach(function (button) {
+                    var active = button.dataset.userList === key;
+                    button.classList.toggle('is-selected', active);
+                    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+                });
+                layer.querySelector('.tralla-user-profile').classList.add('has-cards');
+                var box = layer.querySelector('[data-user-cards]');
+                box.hidden = false;
+                box.innerHTML = userCardsHtml((user.cards || {})[key] || [], step[1], kanbanUrl);
+                box.scrollTop = 0;
+            };
+            layer.querySelectorAll('[data-user-list]').forEach(function (button) {
+                button.addEventListener('click', function () { showCards(button.dataset.userList); });
+            });
+            showCards(stage);
         } catch (error) {
             window.alert(error.message || 'Não foi possível abrir o perfil.');
         }

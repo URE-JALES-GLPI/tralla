@@ -593,6 +593,16 @@ class PluginTrallaBoard extends CommonDBTM
             $people[$i]['p5_calls'] = self::getP5Calls((int) $person['users_id'], $maintenanceBoardIds);
         }
 
+        // Prazo e tempo médio só para quem aprova: a página dos quadros é vista por todos.
+        foreach ($maintenanceBoardIds as $boardId) {
+            if (PluginTrallaCard::userIsApprover(0, $boardId)) {
+                foreach ($people as $i => $person) {
+                    $people[$i]['performance'] = self::getUserPerformance((int) $person['users_id'], $maintenanceBoardIds, $month);
+                }
+                break;
+            }
+        }
+
         $hasOpen = self::monthHasOpenCards($month);
         $stalled = $hasOpen ? self::getStalledHighPriority($technicianIds, $maintenanceBoardIds) : [];
         foreach ($people as $i => $person) {
@@ -792,6 +802,13 @@ class PluginTrallaBoard extends CommonDBTM
                 $team[$stage] = $sum + (int) $person[$stage];
             }
         }
+        $teamPerformance = ['on_time' => 0, 'measured' => 0, 'seconds' => 0, 'timed' => 0];
+        foreach ($dashboard['people'] as $person) {
+            foreach ($teamPerformance as $key => $sum) {
+                $teamPerformance[$key] = $sum + (int) ($person['performance'][$key] ?? 0);
+            }
+        }
+        $percent = static fn (array $performance): int => (int) round(100 * $performance['on_time'] / max(1, $performance['measured']));
         ob_start();
         ?>
     <div class="tralla-dash-period">
@@ -833,6 +850,7 @@ class PluginTrallaBoard extends CommonDBTM
             <?php endif; ?>
             <span class="is-done">Concluído <b><?= $team['done'] ?></b></span>
             <?php if ($hasOpen): ?><span class="is-total">Total <b><?= array_sum($team) ?></b></span><?php endif; ?>
+            <?php if ($teamPerformance['measured'] > 0): ?><span title="<?= $teamPerformance['on_time'] ?> de <?= $teamPerformance['measured'] ?> concluídos dentro do prazo">No prazo <b><?= $percent($teamPerformance) ?>%</b></span><?php endif; ?>
         </div>
     </div>
         <?php
@@ -888,6 +906,18 @@ class PluginTrallaBoard extends CommonDBTM
                             <?= (int) $person['stalled']['count'] ?> P1/P2 parado<?= (int) $person['stalled']['count'] > 1 ? 's' : '' ?>
                             · há até <?= (int) $person['stalled']['days'] ?> dias
                         </p>
+                    <?php endif; ?>
+                    <?php if (isset($person['performance'])): ?>
+                        <?php $performance = $person['performance']; ?>
+                        <div class="tralla-user-dash-perf">
+                            <span title="Concluídos em que o serviço terminou até o prazo da solução. A espera pela aprovação e pela retirada não conta; pausas e cards sem prioridade ficam de fora.">
+                                No prazo <b><?= $performance['measured'] > 0 ? $percent($performance) . '%' : '—' ?></b>
+                                <?php if ($performance['measured'] > 0): ?><small><?= $performance['on_time'] ?> de <?= $performance['measured'] ?></small><?php endif; ?>
+                            </span>
+                            <span title="Média entre pegar o card e terminar o serviço, sem sábados e domingos.">
+                                Tempo médio <b><?= $performance['timed'] > 0 ? tralla_h(self::weekdayDurationLabel((int) round($performance['seconds'] / $performance['timed']))) : '—' ?></b>
+                            </span>
+                        </div>
                     <?php endif; ?>
                     <div class="tralla-user-dash-prio" aria-label="Chamados por prioridade">
                         <?php foreach (array_keys($dashboard['priorities']) as $priority): ?>
@@ -1041,7 +1071,7 @@ class PluginTrallaBoard extends CommonDBTM
         ];
         if (self::monthHasOpenCards($month)) {
             $stats['pending'] = countElementsInTable('glpi_plugin_tralla_cards', $base + [
-                'status' => 'pending', 'is_archived' => 0, 'technician_id' => 0, 'users_id' => $usersId,
+                'status' => 'pending', 'is_archived' => 0, 'is_draft' => 0, 'technician_id' => 0, 'users_id' => $usersId,
             ]);
             // Card pausado não está mais "em andamento" para o técnico: a pausa já conta como concluído.
             foreach (['in_progress', 'withdrawal'] as $status) {
@@ -1060,6 +1090,188 @@ class PluginTrallaBoard extends CommonDBTM
         $stats['done'] = (int) ($row['total'] ?? 0) + self::countPauseCredits($usersId, $boardIds, $month);
 
         return $stats;
+    }
+
+    /**
+     * Os mesmos cards contados em getUserMaintenanceStats(), por etapa. Em Concluído, cada pausa
+     * aprovada é uma linha própria (is_pause), igual à contagem.
+     *
+     * @param int[] $boardIds
+     * @return array<int, array<string, mixed>> linhas do card, com event_date (quando entrou na conta)
+     */
+    private static function getUserStageCards(int $usersId, array $boardIds, string $stage, ?string $month = null): array
+    {
+        global $DB;
+
+        $boards = implode(',', array_map('intval', $boardIds));
+        if ($usersId <= 0 || $boards === '' || ($stage !== 'done' && !self::monthHasOpenCards($month))) {
+            return [];
+        }
+        $base = "c.`plugin_tralla_boards_id` IN ({$boards}) AND c.`stage` = 1 AND c.`is_deleted` = 0";
+        $queries = [
+            'pending' => "SELECT c.*, 0 AS `is_pause`, COALESCE(c.`date_sla_start`, c.`date_creation`) AS `event_date`
+                FROM `glpi_plugin_tralla_cards` AS c WHERE {$base} AND c.`status` = 'pending' AND c.`is_archived` = 0
+                AND c.`is_draft` = 0 AND c.`technician_id` = 0 AND c.`users_id` = {$usersId}",
+            'in_progress' => "SELECT c.*, 0 AS `is_pause`, c.`date_taken` AS `event_date`
+                FROM `glpi_plugin_tralla_cards` AS c WHERE {$base} AND c.`status` = 'in_progress' AND c.`is_archived` = 0
+                AND c.`is_paused` = 0 AND c.`technician_id` = {$usersId}",
+            'withdrawal' => "SELECT c.*, 0 AS `is_pause`, COALESCE(c.`date_approved`, c.`date_finalized`) AS `event_date`
+                FROM `glpi_plugin_tralla_cards` AS c WHERE {$base} AND c.`status` = 'withdrawal' AND c.`is_archived` = 0
+                AND c.`is_paused` = 0 AND c.`technician_id` = {$usersId}",
+            'done' => "SELECT c.*, 0 AS `is_pause`, " . self::DONE_DATE . " AS `event_date`
+                FROM `glpi_plugin_tralla_cards` AS c WHERE {$base} AND c.`status` = 'done'
+                AND c.`technician_id` = {$usersId}" . self::monthCondition(self::DONE_DATE, $month) . "
+                UNION ALL
+                SELECT p.*, 1 AS `is_pause`, " . self::PAUSE_DATE . " AS `event_date`
+                FROM `glpi_plugin_tralla_cards` AS a
+                INNER JOIN `glpi_plugin_tralla_cards` AS p ON p.`id` = a.`parent_cards_id`
+                WHERE a.`stage` = 2 AND a.`approval_kind` = 'pause' AND a.`status` = 'approved'
+                AND a.`technician_id` = {$usersId} AND a.`plugin_tralla_boards_id` IN ({$boards})
+                AND p.`is_deleted` = 0" . self::monthCondition(self::PAUSE_DATE, $month),
+        ];
+        if (!isset($queries[$stage])) {
+            return [];
+        }
+        $cards = [];
+        $rows = $DB->doQuery($queries[$stage] . ' ORDER BY `event_date` DESC, `id` DESC');
+        while ($row = $rows->fetch_assoc()) {
+            $cards[] = $row;
+        }
+
+        return $cards;
+    }
+
+    /**
+     * Prazo e tempo de um card concluído. Vale o momento em que o técnico terminou o serviço
+     * (date_finalized): a espera pela aprovação e pela retirada não entra, nem pausas, fins de semana
+     * no tempo gasto e cards sem prioridade.
+     *
+     * @return array{deadline:string, finished:string, on_time:?bool, seconds:?int}
+     */
+    private static function doneCardTiming(array $card): array
+    {
+        $timing = ['deadline' => '', 'finished' => '', 'on_time' => null, 'seconds' => null];
+        if (!empty($card['is_pause'])) {
+            return $timing;
+        }
+        $timing['finished'] = (string) ($card['date_finalized'] ?: $card['date_approved'] ?: '');
+        $sla = tralla_card_sla($card);
+        $timing['deadline'] = (string) ($sla['steps'][2]['deadline'] ?? '');
+        if ($timing['finished'] === '') {
+            return $timing;
+        }
+        if ($timing['deadline'] !== '') {
+            $timing['on_time'] = strtotime($timing['finished']) <= strtotime($timing['deadline']);
+        }
+        $taken = (string) ($card['date_taken'] ?? '');
+        if ($taken !== '' && $taken <= $timing['finished']) {
+            $timing['seconds'] = self::weekdaySeconds($taken, $timing['finished']);
+        }
+
+        return $timing;
+    }
+
+    /** Segundos entre duas datas sem contar sábados e domingos. */
+    private static function weekdaySeconds(string $from, string $until): int
+    {
+        $cursor = new DateTimeImmutable($from);
+        $end = new DateTimeImmutable($until);
+        $seconds = 0;
+        while ($cursor < $end) {
+            $next = min($cursor->modify('tomorrow'), $end);
+            if ((int) $cursor->format('N') <= 5) {
+                $seconds += $next->getTimestamp() - $cursor->getTimestamp();
+            }
+            $cursor = $next;
+        }
+
+        return $seconds;
+    }
+
+    /** '40 min', '5 h' ou '1,5 dia útil' (dia de 24 horas, de segunda a sexta). */
+    private static function weekdayDurationLabel(int $seconds): string
+    {
+        if ($seconds < 3600) {
+            return max(1, (int) round($seconds / 60)) . ' min';
+        }
+        if ($seconds < 86400) {
+            return (int) round($seconds / 3600) . ' h';
+        }
+        $days = round($seconds / 86400, 1);
+
+        return str_replace('.', ',', (string) $days) . ($days < 2 ? ' dia útil' : ' dias úteis');
+    }
+
+    /** @return array{on_time:int, measured:int, seconds:int, timed:int} resultado dos concluídos no período */
+    private static function getUserPerformance(int $usersId, array $boardIds, ?string $month): array
+    {
+        $result = ['on_time' => 0, 'measured' => 0, 'seconds' => 0, 'timed' => 0];
+        foreach (self::getUserStageCards($usersId, $boardIds, 'done', $month) as $card) {
+            $timing = self::doneCardTiming($card);
+            if ($timing['on_time'] !== null) {
+                $result['measured']++;
+                $result['on_time'] += $timing['on_time'] ? 1 : 0;
+            }
+            if ($timing['seconds'] !== null) {
+                $result['timed']++;
+                $result['seconds'] += $timing['seconds'];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Listas do perfil do técnico, prontas para a tela: etapa => cards.
+     * @param int[] $boardIds
+     * @return array<string, list<array<string, mixed>>>
+     */
+    public static function getUserCardLists(int $usersId, array $boardIds, ?string $month = null): array
+    {
+        $lists = [];
+        foreach (['pending', 'in_progress', 'withdrawal', 'done'] as $stage) {
+            $lists[$stage] = [];
+            foreach (self::getUserStageCards($usersId, $boardIds, $stage, $month) as $card) {
+                $item = [
+                    'id'       => (int) $card['id'],
+                    'board'    => (int) $card['plugin_tralla_boards_id'],
+                    'code'     => tralla_display_code($card, 'maintenance'),
+                    'name'     => (string) $card['name'],
+                    'priority' => (string) ($card['priority'] ?? ''),
+                    'about'    => (string) $card['workflow_type'] === 'call'
+                        ? implode(' · ', array_filter(['Chamado', trim((string) $card['call_category']), trim((string) $card['call_subcategory'])]))
+                        : 'Manutenção',
+                    'date'     => tralla_date($card['event_date'] ?? ''),
+                    'tag'      => '',
+                    'late'     => false,
+                    'note'     => '',
+                ];
+                if (!empty($card['is_pause'])) {
+                    $item['tag'] = 'Pausa';
+                    $item['note'] = 'Pausa aprovada';
+                } elseif ($stage === 'done' || $stage === 'withdrawal') {
+                    $timing = self::doneCardTiming($card);
+                    if ($timing['on_time'] !== null) {
+                        $item['tag'] = $timing['on_time'] ? 'No prazo' : 'Fora do prazo';
+                        $item['late'] = !$timing['on_time'];
+                        $item['note'] = 'Terminado em ' . tralla_date($timing['finished']) . ' · prazo ' . tralla_date($timing['deadline']);
+                    }
+                    if ($timing['seconds'] !== null) {
+                        $item['note'] .= ($item['note'] !== '' ? ' · ' : '') . 'levou ' . self::weekdayDurationLabel($timing['seconds']);
+                    }
+                } else {
+                    $deadline = (string) (tralla_card_sla($card)['steps'][2]['deadline'] ?? '');
+                    if ($deadline !== '') {
+                        $item['late'] = strtotime(tralla_now()) > strtotime($deadline);
+                        $item['tag'] = $item['late'] ? 'Atrasado' : 'No prazo';
+                        $item['note'] = 'Prazo ' . tralla_date($deadline);
+                    }
+                }
+                $lists[$stage][] = $item;
+            }
+        }
+
+        return $lists;
     }
 
     /**
