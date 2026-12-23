@@ -328,12 +328,23 @@
 .tralla-dash-months > summary { align-items: center; background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 8px; color: var(--tr-text); cursor: pointer; display: flex; font-size: 14px; font-weight: 600; gap: 10px; justify-content: space-between; list-style: none; max-width: 340px; min-height: 36px; min-width: 200px; padding: 6px 10px; }
 .tralla-dash-months > summary::-webkit-details-marker { display: none; }
 .tralla-dash-months > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tralla-dash-months-menu { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 10px; box-shadow: 0 12px 30px rgba(15, 23, 42, .22); left: 0; min-width: 260px; padding: 12px; position: absolute; top: calc(100% + 6px); z-index: 30; }
-.tralla-dash-months-menu > small { color: var(--tr-muted); display: block; margin-bottom: 6px; }
-.tralla-dash-months-list { max-height: 168px; overflow-y: auto; }
-.tralla-dash-months-list label { align-items: center; border-radius: 6px; color: var(--tr-text); cursor: pointer; display: flex; font-size: 14px; gap: 8px; margin: 0; padding: 6px; }
-.tralla-dash-months-list label:hover { background: var(--tr-surface-2); }
-.tralla-dash-months-actions { display: flex; gap: 8px; justify-content: space-between; margin-top: 10px; }
+.tralla-dash-months-menu { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 10px; box-shadow: 0 12px 30px rgba(15, 23, 42, .22); left: 0; padding: 12px; position: absolute; width: 308px; top: calc(100% + 6px); z-index: 30; }
+.tralla-dash-months[open] > summary { border-color: var(--tr-primary); }
+.tralla-dash-months-year { align-items: center; display: flex; justify-content: space-between; margin-bottom: 8px; }
+.tralla-dash-months-year strong { color: var(--tr-text); font-size: 15px; }
+.tralla-dash-months-year button:disabled { cursor: default; opacity: .3; }
+.tralla-dash-months-grid { display: grid; gap: 6px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tralla-dash-months-grid label { cursor: pointer; margin: 0; position: relative; }
+.tralla-dash-months-grid input { height: 100%; inset: 0; margin: 0; opacity: 0; position: absolute; width: 100%; cursor: inherit; }
+.tralla-dash-months-grid span { border: 1px solid transparent; border-radius: 8px; color: var(--tr-text); display: block; font-size: 13.5px; font-weight: 600; padding: 8px 0; text-align: center; }
+.tralla-dash-months-grid span.is-empty { color: var(--tr-muted); font-weight: 400; }
+.tralla-dash-months-grid label:hover span { background: var(--tr-surface-2); }
+.tralla-dash-months-grid input:checked + span { background: var(--tr-primary); color: #fff; font-weight: 600; }
+.tralla-dash-months-grid input:focus-visible + span { outline: 2px solid var(--tr-primary); outline-offset: 2px; }
+.tralla-dash-months-grid input:disabled + span { background: none; cursor: default; opacity: .4; }
+.tralla-dash-months-actions { border-top: 1px solid var(--tr-border); display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; }
+.tralla-dash-months-actions .tralla-btn { font-size: 13px; padding: 6px 10px; white-space: nowrap; }
+.tralla-dash-months-actions [data-dash-apply] { margin-left: auto; }
 .tralla-dash-period-pick button:disabled { cursor: default; opacity: .35; }
 .tralla-dash-team { align-items: center; color: var(--tr-text-soft); display: flex; flex-wrap: wrap; font-size: 12.5px; gap: 6px 14px; }
 .tralla-dash-team strong { color: var(--tr-text); }

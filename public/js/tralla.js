@@ -700,9 +700,26 @@
     }
     document.addEventListener('change', function (event) {
         var menu = event.target.closest('[data-dash-months]');
-        if (menu) { menu.querySelector('[data-dash-apply]').disabled = !menu.querySelector('input:checked'); }
+        if (menu) { syncDashMonths(menu); }
     });
+    function syncDashMonths(menu) {
+        var none = !menu.querySelector('input:checked');
+        menu.querySelector('[data-dash-apply]').disabled = none;
+        menu.querySelector('[data-dash-clear]').disabled = none;
+    }
     document.addEventListener('click', function (event) {
+        var yearButton = event.target.closest('[data-dash-year-go]');
+        if (yearButton) {
+            yearButton.closest('[data-dash-months]').querySelectorAll('[data-dash-year]').forEach(function (year) {
+                year.hidden = year.dataset.dashYear !== yearButton.dataset.dashYearGo;
+            });
+        }
+        var clearButton = event.target.closest('[data-dash-clear]');
+        if (clearButton) {
+            var picker = clearButton.closest('[data-dash-months]');
+            picker.querySelectorAll('input:checked').forEach(function (input) { input.checked = false; });
+            syncDashMonths(picker);
+        }
         var target = event.target.closest('[data-dash-go], [data-dash-apply]');
         if (target) { goToDashMonth(target, dashMonthOf(target)); }
         // Clicar fora fecha a lista de meses.

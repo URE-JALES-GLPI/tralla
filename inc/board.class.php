@@ -779,6 +779,10 @@ class PluginTrallaBoard extends CommonDBTM
         rsort($dashboard['months']);
         // As setas andam de um mês para o outro; com vários marcados elas ficam desligadas.
         $position = count($selected) === 1 ? array_search($month, $dashboard['months'], true) : false;
+        // Calendário: um quadro por ano, do primeiro ano com contagem até o atual, aberto no ano que está na tela.
+        $currentMonth = substr(tralla_now(), 0, 7);
+        $years = range((int) substr((string) min($dashboard['months']), 0, 4), (int) substr($currentMonth, 0, 4));
+        $shownYear = (int) substr($selected[0] ?? $currentMonth, 0, 4);
         $capitalize = static fn (string $text): string => mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
         $older = $position === false ? '' : (string) ($dashboard['months'][$position + 1] ?? '');
         $newer = $position === false ? '' : (string) ($dashboard['months'][$position - 1] ?? '');
@@ -796,13 +800,23 @@ class PluginTrallaBoard extends CommonDBTM
             <details class="tralla-dash-months" data-dash-months>
                 <summary title="<?= tralla_h($capitalize($monthLabel)) ?>"><span><?= tralla_h($capitalize($monthLabel)) ?></span><i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
                 <div class="tralla-dash-months-menu">
-                    <small>Marque um ou mais meses para somar</small>
-                    <div class="tralla-dash-months-list">
-                        <?php foreach ($dashboard['months'] as $option): ?>
-                            <label><input type="checkbox" value="<?= tralla_h($option) ?>" <?= in_array($option, $selected, true) ? 'checked' : '' ?>> <?= tralla_h($capitalize(self::dashboardMonthLabel($option))) ?></label>
-                        <?php endforeach; ?>
+                    <?php foreach ($years as $year): ?>
+                    <div data-dash-year="<?= $year ?>" <?= $year === $shownYear ? '' : 'hidden' ?>>
+                        <div class="tralla-dash-months-year">
+                            <button type="button" class="tralla-icon-btn" data-dash-year-go="<?= $year - 1 ?>" aria-label="Ano anterior" <?= in_array($year - 1, $years, true) ? '' : 'disabled' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+                            <strong><?= $year ?></strong>
+                            <button type="button" class="tralla-icon-btn" data-dash-year-go="<?= $year + 1 ?>" aria-label="Próximo ano" <?= in_array($year + 1, $years, true) ? '' : 'disabled' ?>><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                        </div>
+                        <div class="tralla-dash-months-grid">
+                            <?php foreach (['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'] as $i => $short): ?>
+                                <?php $option = sprintf('%04d-%02d', $year, $i + 1); ?>
+                                <label title="<?= tralla_h($capitalize(self::dashboardMonthLabel($option))) ?>"><input type="checkbox" value="<?= $option ?>" aria-label="<?= tralla_h($capitalize(self::dashboardMonthLabel($option))) ?>" <?= in_array($option, $selected, true) ? 'checked' : '' ?> <?= $option > $currentMonth ? 'disabled' : '' ?>><span<?= in_array($option, $dashboard['months'], true) ? '' : ' class="is-empty"' ?>><?= $short ?></span></label>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
+                    <?php endforeach; ?>
                     <div class="tralla-dash-months-actions">
+                        <button type="button" class="tralla-btn tralla-btn-ghost" data-dash-clear <?= $selected === [] ? 'disabled' : '' ?>>Limpar</button>
                         <button type="button" class="tralla-btn tralla-btn-ghost" data-dash-go="<?= tralla_h(self::DASHBOARD_ALL) ?>">Todos os meses</button>
                         <button type="button" class="tralla-btn tralla-btn-primary" data-dash-apply <?= $selected === [] ? 'disabled' : '' ?>>Ver</button>
                     </div>
