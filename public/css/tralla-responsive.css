@@ -324,7 +324,16 @@
 /* Painel dos técnicos: mês da contagem e soma de todos os técnicos */
 .tralla-dash-period { align-items: center; display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: space-between; margin-bottom: 14px; }
 .tralla-dash-period-pick { align-items: center; display: flex; gap: 6px; }
-.tralla-dash-period-pick select { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 8px; color: var(--tr-text); font-size: 14px; font-weight: 600; min-height: 36px; min-width: 190px; padding: 6px 10px; }
+.tralla-dash-months { position: relative; }
+.tralla-dash-months > summary { align-items: center; background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 8px; color: var(--tr-text); cursor: pointer; display: flex; font-size: 14px; font-weight: 600; gap: 10px; justify-content: space-between; list-style: none; max-width: 340px; min-height: 36px; min-width: 200px; padding: 6px 10px; }
+.tralla-dash-months > summary::-webkit-details-marker { display: none; }
+.tralla-dash-months > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tralla-dash-months-menu { background: var(--tr-surface); border: 1px solid var(--tr-border); border-radius: 10px; box-shadow: 0 12px 30px rgba(15, 23, 42, .22); left: 0; min-width: 260px; padding: 12px; position: absolute; top: calc(100% + 6px); z-index: 30; }
+.tralla-dash-months-menu > small { color: var(--tr-muted); display: block; margin-bottom: 6px; }
+.tralla-dash-months-list { max-height: 168px; overflow-y: auto; }
+.tralla-dash-months-list label { align-items: center; border-radius: 6px; color: var(--tr-text); cursor: pointer; display: flex; font-size: 14px; gap: 8px; margin: 0; padding: 6px; }
+.tralla-dash-months-list label:hover { background: var(--tr-surface-2); }
+.tralla-dash-months-actions { display: flex; gap: 8px; justify-content: space-between; margin-top: 10px; }
 .tralla-dash-period-pick button:disabled { cursor: default; opacity: .35; }
 .tralla-dash-team { align-items: center; color: var(--tr-text-soft); display: flex; flex-wrap: wrap; font-size: 12.5px; gap: 6px 14px; }
 .tralla-dash-team strong { color: var(--tr-text); }

@@ -685,6 +685,12 @@
             photo.setAttribute('aria-label', profileLayer.classList.contains('is-photo-expanded') ? 'Reduzir foto' : 'Ampliar foto');
         }
     });
+    /** Mês do botão clicado no painel dos técnicos; no "Ver", os meses marcados, separados por vírgula. */
+    function dashMonthOf(target) {
+        if (!target.hasAttribute('data-dash-apply')) { return target.dataset.dashGo; }
+        return Array.from(target.closest('[data-dash-months]').querySelectorAll('input:checked'))
+            .map(function (input) { return input.value; }).join(',');
+    }
     // Painel dos técnicos na página dos quadros: trocar o mês recarrega a página (no quadro, só a janela).
     function goToDashMonth(element, month) {
         if (!month || element.closest('.tralla-tech-layer')) { return; }
@@ -693,13 +699,26 @@
         window.location.assign(url.toString());
     }
     document.addEventListener('change', function (event) {
-        var select = event.target.closest('[data-dash-month]');
-        if (select) { goToDashMonth(select, select.value); }
+        var menu = event.target.closest('[data-dash-months]');
+        if (menu) { menu.querySelector('[data-dash-apply]').disabled = !menu.querySelector('input:checked'); }
     });
     document.addEventListener('click', function (event) {
-        var arrow = event.target.closest('[data-dash-go]');
-        if (arrow) { goToDashMonth(arrow, arrow.dataset.dashGo); }
+        var target = event.target.closest('[data-dash-go], [data-dash-apply]');
+        if (target) { goToDashMonth(target, dashMonthOf(target)); }
+        // Clicar fora fecha a lista de meses.
+        document.querySelectorAll('[data-dash-months][open]').forEach(function (menu) {
+            if (!menu.contains(event.target)) { menu.open = false; }
+        });
     });
+    // Esc fecha só a lista de meses, não a janela em volta (window: roda antes do Esc da janela).
+    window.addEventListener('keydown', function (event) {
+        var menu = event.key === 'Escape' ? document.querySelector('[data-dash-months][open]') : null;
+        if (!menu) { return; }
+        event.preventDefault();
+        event.stopPropagation();
+        menu.open = false;
+        menu.querySelector('summary').focus();
+    }, true);
     // Duplo clique nos números do perfil: mostra/oculta P1–P4 do técnico.
     document.addEventListener('dblclick', function (event) {
         if (!profileLayer || !event.target.closest('[data-user-prio-toggle]')) { return; }
@@ -4237,25 +4256,18 @@
                 var monthHtml = await fetchTechnicianDashboard(month);
                 if (requestId !== monthRequest) { return; }
                 techBody.innerHTML = monthHtml;
-                var select = techBody.querySelector('[data-dash-month]');
-                if (select) { select.focus(); }
+                var summary = techBody.querySelector('[data-dash-months] summary');
+                if (summary) { summary.focus(); }
             } catch (error) {
                 if (requestId !== monthRequest) { return; }
-                // O seletor volta para o mês que está na tela.
-                var shown = techBody.querySelector('[data-dash-current]');
-                var picker = techBody.querySelector('[data-dash-month]');
-                if (shown && picker) { picker.value = shown.dataset.dashCurrent; }
                 toast(error.message, 'error');
             } finally {
                 if (requestId === monthRequest) { techBody.style.opacity = ''; }
             }
         }
-        techBody.addEventListener('change', function (event) {
-            if (event.target.closest('[data-dash-month]')) { showMonth(event.target.value); }
-        });
         techBody.addEventListener('click', function (event) {
-            var arrow = event.target.closest('[data-dash-go]');
-            if (arrow) { showMonth(arrow.dataset.dashGo); return; }
+            var target = event.target.closest('[data-dash-go], [data-dash-apply]');
+            if (target) { showMonth(dashMonthOf(target)); return; }
             if (event.target.closest('[data-p5-copy]')) { copyP5Report(layer); }
         });
         techBody.addEventListener('keydown', function (event) {

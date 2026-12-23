@@ -469,7 +469,10 @@ class PluginTrallaBoard extends CommonDBTM
     /** Valor do seletor de mês que soma todos os meses. */
     public const DASHBOARD_ALL = 'todos';
 
-    /** Mês pedido no painel ('AAAA-MM' ou DASHBOARD_ALL); qualquer outra coisa vira o mês atual. */
+    /**
+     * Meses pedidos no painel: 'AAAA-MM', vários separados por vírgula ou DASHBOARD_ALL.
+     * Devolve sem repetição, do mais novo ao mais antigo; nada válido vira o mês atual.
+     */
     public static function dashboardMonth(string $month): string
     {
         $current = substr(tralla_now(), 0, 7);
@@ -477,10 +480,14 @@ class PluginTrallaBoard extends CommonDBTM
             return $month;
         }
 
-        return preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', $month) && $month <= $current ? $month : $current;
+        $months = array_unique(array_filter(explode(',', $month), static fn (string $one): bool =>
+            preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/D', $one) === 1 && $one <= $current));
+        rsort($months);
+
+        return $months === [] ? $current : implode(',', array_slice($months, 0, 60));
     }
 
-    /** 'dezembro de 2026' ou 'todos os meses'. */
+    /** 'dezembro de 2026', 'junho e dezembro de 2026' ou 'todos os meses'. */
     public static function dashboardMonthLabel(string $month): string
     {
         if ($month === self::DASHBOARD_ALL) {
@@ -489,7 +496,17 @@ class PluginTrallaBoard extends CommonDBTM
         $names = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
             'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
-        return $names[(int) substr($month, 5, 2) - 1] . ' de ' . substr($month, 0, 4);
+        // Do mais antigo ao mais novo; o ano só aparece quando muda.
+        $months = array_reverse(explode(',', $month));
+        $labels = [];
+        foreach ($months as $i => $one) {
+            $year = substr($one, 0, 4);
+            $labels[] = $names[(int) substr($one, 5, 2) - 1]
+                . (substr($months[$i + 1] ?? '', 0, 4) === $year ? '' : ' de ' . $year);
+        }
+        $last = (string) array_pop($labels);
+
+        return $labels === [] ? $last : implode(', ', $labels) . ' e ' . $last;
     }
 
     /**
@@ -498,7 +515,8 @@ class PluginTrallaBoard extends CommonDBTM
      */
     private static function monthHasOpenCards(?string $month): bool
     {
-        return $month === null || $month === self::DASHBOARD_ALL || $month === substr(tralla_now(), 0, 7);
+        return $month === null || $month === self::DASHBOARD_ALL
+            || in_array(substr(tralla_now(), 0, 7), explode(',', $month), true);
     }
 
     /** Quando o card (apelido c) entrou em Concluído. */
@@ -508,16 +526,14 @@ class PluginTrallaBoard extends CommonDBTM
     private const PAUSE_DATE = "COALESCE((SELECT MIN(h.`date_creation`) FROM `glpi_plugin_tralla_history` AS h
         WHERE h.`plugin_tralla_cards_id` = a.`id` AND h.`action` = 'approval_approved'), a.`date_mod`)";
 
-    /** " AND <data> dentro do mês"; vazio quando a contagem não é de um mês só. */
+    /** " AND <data> dentro de um dos meses"; vazio quando a contagem é de todos. */
     private static function monthCondition(string $dateSql, ?string $month): string
     {
         if ($month === null || $month === self::DASHBOARD_ALL) {
             return '';
         }
-        $from = self::dashboardMonth($month) . '-01';
-        $until = date('Y-m-d', (int) strtotime($from . ' +1 month'));
-
-        return " AND {$dateSql} >= '{$from} 00:00:00' AND {$dateSql} < '{$until} 00:00:00'";
+        // dashboardMonth() só deixa passar AAAA-MM.
+        return " AND DATE_FORMAT({$dateSql}, '%Y-%m') IN ('" . implode("', '", explode(',', self::dashboardMonth($month))) . "')";
     }
 
     /** Meses com algo concluído pelos técnicos, do mais novo ao mais antigo; o atual sempre entra. @return string[] */
@@ -758,13 +774,12 @@ class PluginTrallaBoard extends CommonDBTM
         $month = (string) $dashboard['month'];
         $monthLabel = self::dashboardMonthLabel($month);
         $hasOpen = !empty($dashboard['has_open']);
-        // Ordem do seletor: do mais novo ao mais antigo e, por fim, a soma. As setas andam só entre os meses.
-        $position = array_search($month, $dashboard['months'], true);
-        if ($position === false && $month !== self::DASHBOARD_ALL) {
-            $dashboard['months'][] = $month;
-            rsort($dashboard['months']);
-            $position = array_search($month, $dashboard['months'], true);
-        }
+        $selected = $month === self::DASHBOARD_ALL ? [] : explode(',', $month);
+        $dashboard['months'] = array_values(array_unique(array_merge($dashboard['months'], $selected)));
+        rsort($dashboard['months']);
+        // As setas andam de um mês para o outro; com vários marcados elas ficam desligadas.
+        $position = count($selected) === 1 ? array_search($month, $dashboard['months'], true) : false;
+        $capitalize = static fn (string $text): string => mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
         $older = $position === false ? '' : (string) ($dashboard['months'][$position + 1] ?? '');
         $newer = $position === false ? '' : (string) ($dashboard['months'][$position - 1] ?? '');
         $team = ['pending' => 0, 'in_progress' => 0, 'withdrawal' => 0, 'done' => 0];
@@ -778,12 +793,21 @@ class PluginTrallaBoard extends CommonDBTM
     <div class="tralla-dash-period">
         <div class="tralla-dash-period-pick">
             <button type="button" class="tralla-icon-btn" data-dash-go="<?= tralla_h($older) ?>" title="Mês anterior" aria-label="Mês anterior" <?= $older === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
-            <select data-dash-month aria-label="Mês da contagem">
-                <?php foreach ($dashboard['months'] as $option): ?>
-                    <option value="<?= tralla_h($option) ?>" <?= $option === $month ? 'selected' : '' ?>><?= tralla_h(mb_convert_case(mb_substr(self::dashboardMonthLabel($option), 0, 1), MB_CASE_UPPER) . mb_substr(self::dashboardMonthLabel($option), 1)) ?></option>
-                <?php endforeach; ?>
-                <option value="<?= tralla_h(self::DASHBOARD_ALL) ?>" <?= $month === self::DASHBOARD_ALL ? 'selected' : '' ?>>Todos os meses</option>
-            </select>
+            <details class="tralla-dash-months" data-dash-months>
+                <summary title="<?= tralla_h($capitalize($monthLabel)) ?>"><span><?= tralla_h($capitalize($monthLabel)) ?></span><i class="ti ti-chevron-down" aria-hidden="true"></i></summary>
+                <div class="tralla-dash-months-menu">
+                    <small>Marque um ou mais meses para somar</small>
+                    <div class="tralla-dash-months-list">
+                        <?php foreach ($dashboard['months'] as $option): ?>
+                            <label><input type="checkbox" value="<?= tralla_h($option) ?>" <?= in_array($option, $selected, true) ? 'checked' : '' ?>> <?= tralla_h($capitalize(self::dashboardMonthLabel($option))) ?></label>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="tralla-dash-months-actions">
+                        <button type="button" class="tralla-btn tralla-btn-ghost" data-dash-go="<?= tralla_h(self::DASHBOARD_ALL) ?>">Todos os meses</button>
+                        <button type="button" class="tralla-btn tralla-btn-primary" data-dash-apply <?= $selected === [] ? 'disabled' : '' ?>>Ver</button>
+                    </div>
+                </div>
+            </details>
             <button type="button" class="tralla-icon-btn" data-dash-go="<?= tralla_h($newer) ?>" title="Próximo mês" aria-label="Próximo mês" <?= $newer === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
         </div>
         <div class="tralla-dash-team" aria-label="Soma de todos os técnicos em <?= tralla_h($monthLabel) ?>">
