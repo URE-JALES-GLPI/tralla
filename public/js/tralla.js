@@ -7239,6 +7239,13 @@
             return;
         }
 
+        var scopeButton = event.target.closest('[data-done-scope]');
+        if (scopeButton) {
+            showAllDone = scopeButton.dataset.doneScope === 'all';
+            renderBoard();
+            return;
+        }
+
         var filterListButton = event.target.closest('[data-list-filter]');
         if (filterListButton) {
             var filterList = (state.lists || []).find(function (item) {
@@ -7457,13 +7464,6 @@
         if (event.target.closest('[data-finalize-requirements]')) {
             event.preventDefault();
             if (activeCard) { showFinalizeRequirements(activeCard); }
-            return;
-        }
-
-        var scopeButton = event.target.closest('[data-done-scope]');
-        if (scopeButton) {
-            showAllDone = scopeButton.dataset.doneScope === 'all';
-            renderBoard();
             return;
         }
 
