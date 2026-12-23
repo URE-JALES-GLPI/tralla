@@ -917,6 +917,11 @@
     var historyPage = 1;
     var historyPages = 1;
     var searchQuery = '';
+    // Concluídos antigos só vêm do servidor com "Todos", pesquisa ou filtro na lista.
+    var isEmbed = document.body.classList.contains('tralla-embed');
+    var cardsScope = isEmbed ? 'card' : 'recent';
+    var showAllDone = false;
+    var doneScopeTimer = null;
     var lastStateJson = JSON.stringify({
         lists: state.lists || [],
         cards: state.cards || []
@@ -1310,6 +1315,7 @@
         var formData = new FormData();
         formData.set('action', action);
         formData.set('_glpi_csrf_token', state.csrf || '');
+        formData.set('cards_scope', cardsScope);
 
         Object.keys(payload || {}).forEach(function (key) {
             var value = payload[key];
@@ -1361,6 +1367,7 @@
         stateSequence++;
         state.lists = next.lists;
         state.cards = next.cards;
+        state.older_done = Number(next.older_done) || 0;
         if (data.version) {
             lastVersion = String(data.version);
         }
@@ -1369,6 +1376,53 @@
             cards: state.cards
         });
         renderBoard();
+        // Resposta pedida antes de trocar entre recentes e todos: busca de novo no modo atual.
+        if (next.cards_scope && next.cards_scope !== cardsScope) {
+            refreshState().catch(function () { /* o quadro tenta de novo na próxima consulta */ });
+        }
+    }
+
+    function doneSearchActive() {
+        return searchQuery !== '' || (state.lists || []).some(function (list) {
+            return list.category === 'maintenance_done' && listFilterActive(listFilters[Number(list.id)]);
+        });
+    }
+
+    /** Busca os concluídos antigos quando a tela precisa deles, e volta aos recentes quando não precisa mais. */
+    function syncDoneScope() {
+        window.clearTimeout(doneScopeTimer);
+        if (!isMaintenance || isEmbed || !Number(state.older_done)) { return; }
+        doneScopeTimer = window.setTimeout(function () {
+            var wanted = showAllDone || doneSearchActive() ? 'all' : 'recent';
+            if (wanted === cardsScope) { return; }
+            var previous = cardsScope;
+            cardsScope = wanted;
+            document.querySelectorAll('[data-done-scopes]').forEach(function (el) { el.classList.add('is-loading'); });
+            refreshState().catch(function (error) {
+                cardsScope = previous;
+                showAllDone = previous === 'all' && showAllDone;
+                toast(error.message, 'error');
+                document.querySelectorAll('[data-done-scopes]').forEach(function (el) { el.classList.remove('is-loading'); });
+            });
+        }, 300);
+    }
+
+    /** "Últimos 30 dias | Todos" no topo da lista Concluído. */
+    function doneScopeMarkup(list) {
+        var older = Number(state.older_done) || 0;
+        if (!isMaintenance || list.category !== 'maintenance_done' || !older) { return ''; }
+        var loaded = (state.cards || []).filter(function (card) {
+            return Number(card.plugin_tralla_lists_id) === Number(list.id);
+        }).length;
+        var total = cardsScope === 'all' ? loaded : loaded + older;
+        var locked = doneSearchActive();
+        var all = showAllDone || locked;
+        return '<div class="tralla-done-scopes" data-done-scopes role="group" aria-label="Concluídos mostrados"'
+            + (locked ? ' title="A pesquisa e o filtro procuram em todos os concluídos"' : '') + '>'
+            + [['recent', 'Últimos 30 dias', total - older, !all], ['all', 'Todos', total, all]].map(function (item) {
+                return '<button type="button" data-done-scope="' + item[0] + '" aria-pressed="' + (item[3] ? 'true' : 'false') + '"'
+                    + (locked ? ' disabled' : '') + '>' + item[1] + ' <b>' + item[2] + '</b></button>';
+            }).join('') + '</div>';
     }
 
     async function refreshState() {
@@ -1663,6 +1717,7 @@
             var el = listsEl.querySelector('.tralla-cards[data-list-id="' + id + '"]');
             if (el) { el.scrollTop = listScroll[id]; }
         });
+        syncDoneScope();
     }
 
     var slaSortedCategories = {
@@ -1930,6 +1985,7 @@
             + filterButton
             + (actions ? '<div class="tralla-list-head-actions">' + actions + '</div>' : '')
             + '</header>'
+            + doneScopeMarkup(list)
             + '<div class="tralla-cards" data-list-id="' + listId + '">'
             + listCards.map(renderCard).join('')
             + '</div>'
@@ -7401,6 +7457,13 @@
         if (event.target.closest('[data-finalize-requirements]')) {
             event.preventDefault();
             if (activeCard) { showFinalizeRequirements(activeCard); }
+            return;
+        }
+
+        var scopeButton = event.target.closest('[data-done-scope]');
+        if (scopeButton) {
+            showAllDone = scopeButton.dataset.doneScope === 'all';
+            renderBoard();
             return;
         }
 

@@ -287,6 +287,35 @@ if (!function_exists('tralla_code_cache')) {
     }
 }
 
+if (!function_exists('tralla_code_preload')) {
+    /** Guarda de uma vez o que os códigos de vários cards precisam (sem isso são consultas por card). */
+    function tralla_code_preload(array $rows): void
+    {
+        global $DB;
+        $cache = &tralla_code_cache();
+        $roots = [];
+        foreach ($rows as $row) {
+            $id = (int) $row['id'];
+            $cache['rows'][$id] = $row;
+            $cache['numbers'][$id] = (int) ($row['code_number'] ?? 0);
+            $root = (int) ($row['code_root_cards_id'] ?? 0) ?: (int) ($row['family_cards_id'] ?? 0) ?: $id;
+            $roots[$root] = $root;
+        }
+        if ($roots === []) {
+            return;
+        }
+        $cache['split'] = array_fill_keys(array_values($roots), false) + $cache['split'];
+        foreach ($DB->request([
+            'SELECT'   => ['code_root_cards_id'],
+            'DISTINCT' => true,
+            'FROM'     => 'glpi_plugin_tralla_cards',
+            'WHERE'    => ['code_root_cards_id' => array_values($roots), 'stage' => 1, 'family_seq' => ['>', 1]],
+        ]) as $split) {
+            $cache['split'][(int) $split['code_root_cards_id']] = true;
+        }
+    }
+}
+
 if (!function_exists('tralla_code_root_has_split')) {
     /** A raiz já foi separada (existe card principal com sequência > 1)? */
     function tralla_code_root_has_split(int $root): bool
@@ -849,18 +878,21 @@ if (!function_exists('tralla_board_state')) {
      *
      * @return array{lists: array<int, array<string, mixed>>, cards: array<int, array<string, mixed>>}
      */
-    function tralla_board_state(int $boards_id, bool $canApprove): array
+    function tralla_board_state(int $boards_id, bool $canApprove, string $scope = 'recent'): array
     {
         PluginTrallaBoard::ensurePausedList($boards_id);
         $lists = PluginTrallaList::getListsForBoard($boards_id);
-        $cards = PluginTrallaCard::getCardsForBoard($boards_id);
+        $scope = in_array($scope, ['all', 'card'], true) ? $scope : 'recent';
+        $olderDone = 0;
+        $cards = PluginTrallaCard::getCardsForBoard($boards_id, $scope, $olderDone);
+        $extra = ['older_done' => $olderDone, 'cards_scope' => $scope];
         // Rascunhos do Pendente só aparecem para o SuperAdmin do quadro.
         if (PluginTrallaBoardUser::getRole($boards_id, (int) Session::getLoginUserID()) !== 'superadmin') {
             $cards = array_values(array_filter($cards, static fn (array $card): bool => empty($card['is_draft'])));
         }
 
         if ($canApprove) {
-            return ['lists' => $lists, 'cards' => $cards];
+            return ['lists' => $lists, 'cards' => $cards] + $extra;
         }
 
         $hidden = [];
@@ -871,7 +903,7 @@ if (!function_exists('tralla_board_state')) {
         }
 
         if ($hidden === []) {
-            return ['lists' => $lists, 'cards' => $cards];
+            return ['lists' => $lists, 'cards' => $cards] + $extra;
         }
 
         $lists = array_values(array_filter($lists, static function (array $list) use ($hidden): bool {
@@ -881,7 +913,7 @@ if (!function_exists('tralla_board_state')) {
             return !isset($hidden[(int) ($card['plugin_tralla_lists_id'] ?? 0)]);
         }));
 
-        return ['lists' => $lists, 'cards' => $cards];
+        return ['lists' => $lists, 'cards' => $cards] + $extra;
     }
 }
 

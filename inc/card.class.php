@@ -71,7 +71,15 @@ class PluginTrallaCard extends CommonDBTM
     /**
      * Cards visíveis no quadro, com dados derivados para o Kanban.
      */
-    public static function getCardsForBoard(int $boards_id): array
+    /** Concluídos há mais dias que isto só vêm para o quadro quando pedidos ("Todos", pesquisa ou filtro). */
+    private const RECENT_DONE_DAYS = 30;
+
+    /**
+     * @param string $scope    'all'; 'recent' (sem os concluídos antigos); 'card' (só o que a janela de um card usa:
+     *                         aprovações e retiradas). Só muda os quadros de manutenção.
+     * @param int    $olderDone recebe quantos concluídos são antigos
+     */
+    public static function getCardsForBoard(int $boards_id, string $scope = 'all', int &$olderDone = 0): array
     {
         global $DB;
         tralla_code_cache(true);
@@ -97,8 +105,28 @@ class PluginTrallaCard extends CommonDBTM
             $cards[] = $row;
         }
 
+        $allRows = $cards; // a situação das famílias depende também dos cards que ficam de fora
+        if ($boardType === 'maintenance') {
+            $limit = date('Y-m-d H:i:s', strtotime('-' . self::RECENT_DONE_DAYS . ' days'));
+            $cards = [];
+            foreach ($allRows as $row) {
+                $isDone = (int) $row['stage'] === 1 && (string) $row['status'] === 'done';
+                $older = $isDone
+                    && (string) ($row['date_withdrawn'] ?? $row['date_approved'] ?? $row['date_finalized'] ?? $row['date_mod']) < $limit;
+                $olderDone += $older ? 1 : 0;
+                if (($scope === 'recent' && $older)
+                    || ($scope === 'card' && (int) $row['stage'] === 1 && (string) $row['status'] !== 'withdrawal')) {
+                    continue;
+                }
+                $cards[] = $row;
+            }
+        }
+
         if ($cards === []) {
             return [];
+        }
+        if ($boardType === 'maintenance') {
+            tralla_code_preload($allRows);
         }
 
         $cardIds = array_map(static fn(array $row): int => (int) $row['id'], $cards);
@@ -176,11 +204,12 @@ class PluginTrallaCard extends CommonDBTM
         }
 
         $userId = (int) Session::getLoginUserID();
-        $isAdmin = PluginTrallaBoard::roleFor($boards_id) === 'superadmin';
+        $role = PluginTrallaBoard::roleFor($boards_id);
+        $isAdmin = $role === 'superadmin';
 
         $familyBusy = [];
         $pendingApprovalKinds = [];
-        foreach ($cards as $row) {
+        foreach ($allRows as $row) {
             $root = self::familyRoot($row);
             if ($root <= 0) {
                 continue;
@@ -274,7 +303,7 @@ class PluginTrallaCard extends CommonDBTM
             if ($boardType === 'updates') {
                 $card['update_progress'] = $updateProgress[(int) $card['id']] ?? ['total' => 0, 'done' => 0];
             }
-            $card['permissions'] = self::permissionsFor($card, $boardType, $userId, $isAdmin);
+            $card['permissions'] = self::permissionsFor($card, $boardType, $userId, $isAdmin, $role);
             if ((int) $card['stage'] === 1) {
                 $root = self::familyRoot($card);
                 if (!empty($familyBusy[$root]) || (int) $card['machine_count'] < 2) {
@@ -764,10 +793,11 @@ class PluginTrallaCard extends CommonDBTM
         return $history;
     }
 
-    public static function permissionsFor(array $card, string $boardType, int $userId, bool $isAdmin): array
+    /** @param string|null $role papel no quadro, quando já conhecido (evita buscar de novo a cada card) */
+    public static function permissionsFor(array $card, string $boardType, int $userId, bool $isAdmin, ?string $role = null): array
     {
         $boardId = (int) ($card['plugin_tralla_boards_id'] ?? 0);
-        $role = PluginTrallaBoard::roleFor($boardId, $userId);
+        $role ??= PluginTrallaBoard::roleFor($boardId, $userId);
         $isAdmin = $role === 'superadmin';
         $isTablet = $role === 'tablet';
         $isMember = $role !== '' && !$isTablet;

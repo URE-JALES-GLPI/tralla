@@ -421,3 +421,13 @@ body.tralla-embed.is-in-profile .tralla-modal { border: 0; box-shadow: 0 24px 60
     .tralla-user-cards-side { align-items: center; display: flex; gap: 8px; grid-column: 2; text-align: left; }
     .tralla-user-cards-side small { margin: 0; }
 }
+
+/* Lista Concluído: recentes ou todos */
+.tralla-done-scopes { background: var(--tr-surface-2); border: 1px solid var(--tr-border); border-radius: 8px; display: grid; flex: 0 0 auto; gap: 3px; grid-template-columns: 3fr 2fr; margin: 0 8px 8px; padding: 3px; }
+.tralla-done-scopes button { background: transparent; border: 0; border-radius: 6px; color: var(--tr-text-soft); font: inherit; font-size: 12px; padding: 5px 6px; white-space: nowrap; }
+.tralla-done-scopes button b { font-variant-numeric: tabular-nums; }
+.tralla-done-scopes button[aria-pressed="true"] { background: var(--tr-surface); box-shadow: 0 1px 3px rgba(15, 23, 42, .2); color: var(--tr-text); font-weight: 600; }
+.tralla-done-scopes button:not(:disabled):hover { color: var(--tr-text); }
+.tralla-done-scopes button:disabled { cursor: default; }
+.tralla-done-scopes button:focus-visible { outline: 2px solid var(--tr-primary); }
+.tralla-done-scopes.is-loading { opacity: .55; }

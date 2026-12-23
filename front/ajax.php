@@ -24,7 +24,8 @@ if (!function_exists('tralla_ajax_state')) {
     {
         return tralla_board_state(
             $boards_id,
-            PluginTrallaCard::userIsApprover((int) Session::getLoginUserID(), $boards_id)
+            PluginTrallaCard::userIsApprover((int) Session::getLoginUserID(), $boards_id),
+            tralla_post_string('cards_scope')
         );
     }
 }

@@ -31,7 +31,9 @@ $canCreateCard = PluginTrallaBoard::canOperateBoard($boards_id) && Session::have
 $canMoveCard = PluginTrallaBoard::canOperateBoard($boards_id) && Session::haveRight('plugin_tralla', UPDATE) && !$isMaintenance && !$isUpdates;
 $canApprove = PluginTrallaCard::userIsApprover($userId, $boards_id);
 
-$boardState = tralla_board_state($boards_id, $canApprove);
+// ?embed=1 mostra só a janela de um card: não precisa do quadro inteiro.
+$embed = isset($_GET['embed']) && $_GET['embed'] === '1';
+$boardState = tralla_board_state($boards_id, $canApprove, $embed ? 'card' : 'recent');
 $lists = $boardState['lists'];
 $cards = $boardState['cards'];
 $deletedCards = $canViewDeleted ? PluginTrallaCard::getDeletedForBoard($boards_id) : [];
@@ -67,6 +69,7 @@ $bootstrap = [
         ];
     }, $lists),
     'cards' => $cards,
+    'older_done' => $boardState['older_done'],
     'technicians' => array_values(array_map(static function (array $member): array {
         return [
             'id' => (int) $member['users_id'],
@@ -135,7 +138,6 @@ $bootstrap = [
 $background = tralla_valid_background((string) $board->fields['background']);
 
 // ?embed=1: só o modal do card, para o Dashure abrir dentro de um quadro seu (iframe do mesmo servidor).
-$embed = isset($_GET['embed']) && $_GET['embed'] === '1';
 if ($embed) {
     Html::popHeader('Tralla', $_SERVER['PHP_SELF'], false, 'tools', 'PluginTrallaBoard');
     echo "<script>document.documentElement.classList.add('tralla-embed');document.body.classList.add('tralla-embed');</script>";
