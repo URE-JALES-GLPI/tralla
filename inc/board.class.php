@@ -1286,6 +1286,9 @@ class PluginTrallaBoard extends CommonDBTM
                     if ($timing['seconds'] !== null) {
                         $item['time'] = 'levou ' . self::weekdayDurationLabel($timing['seconds']);
                     }
+                    if ($stage === 'done' && substr($timing['finished'], 0, 16) === substr($dates[$since], 0, 16)) {
+                        $dates = []; // terminado e concluído no mesmo minuto: uma data só
+                    }
                     $dates = ['Terminado' => $timing['finished'], 'Prazo' => $timing['deadline']] + $dates;
                 } else {
                     $deadline = (string) (tralla_card_sla($card)['steps'][2]['deadline'] ?? '');
